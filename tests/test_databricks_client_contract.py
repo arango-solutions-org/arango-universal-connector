@@ -1,13 +1,23 @@
 """The DeltaTableClient contract, as a suite any backend can run.
 
 Each backend supplies a ``Backend`` in the ``backend`` fixture: a client factory over a
-table history it has prepared (see ``_local_backend``). TODO(future): a Databricks SQL
-backend, gated on credentials.
+table history it has prepared and the names of its tables.
+
+- ``local``: delta-rs tables under a temporary directory (see ``_local_backend``).
+- ``sql``: a real Databricks SQL warehouse, skipped unless ``DATABRICKS_HOST``,
+  ``DATABRICKS_HTTP_PATH`` and ``DATABRICKS_TOKEN`` are set. It creates a throwaway schema
+  ``auc_contract_<random>`` in ``DATABRICKS_TEST_CATALOG`` (default ``main``) and drops it
+  afterwards (see ``databricks_sql_backend``)::
+
+      DATABRICKS_HOST=... DATABRICKS_HTTP_PATH=... DATABRICKS_TOKEN=... \
+        uv run pytest tests/test_databricks_client_contract.py -k sql -rs
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import os
+import uuid
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -21,22 +31,25 @@ from arango_connector.sources.databricks.client import (
     DeltaTableClient,
     DeltaTableNotFound,
 )
-from arango_connector.sources.databricks.config import parse_table_spec
+from arango_connector.sources.databricks.config import TableSpec, parse_table_spec
 from arango_connector.sources.databricks.local_delta import LocalDeltaClient
 from delta_tables import SEED, SPECS, append, delete, update
 
-ORDERS = SPECS["main.retail.orders"]
-NO_CDF = SPECS["main.retail.customers"]
-MISSING = parse_table_spec("main.retail.missing:id")
+LOCAL_MISSING = parse_table_spec("main.retail.missing:id")
+SQL_ENV = ("DATABRICKS_HOST", "DATABRICKS_HTTP_PATH", "DATABRICKS_TOKEN")
 PLAIN_TYPES = (type(None), bool, int, float, str, Decimal, datetime, date, bytes, list, dict)
 
 
 @dataclass
 class Backend:
     """``main.retail.orders`` with CDF and versions 0 (seed), 1 (update order 101),
-    2 (delete order 102), 3 (insert order 103); ``main.retail.customers`` without CDF."""
+    2 (delete order 102), 3 (insert order 103); ``main.retail.customers`` without CDF.
+    ``missing`` names a table that does not exist."""
 
     make_client: Callable[[int], DeltaTableClient]
+    orders: TableSpec = SPECS["main.retail.orders"]
+    no_cdf: TableSpec = SPECS["main.retail.customers"]
+    missing: TableSpec = LOCAL_MISSING
 
 
 def _local_backend(root: Path) -> Backend:
@@ -48,8 +61,95 @@ def _local_backend(root: Path) -> Backend:
     return Backend(lambda batch_size: LocalDeltaClient(root, batch_size=batch_size))
 
 
-@pytest.fixture(params=["local"])
+def _sql_literal(value: Any) -> str:
+    if value is None:
+        return "NULL"
+    if isinstance(value, datetime):
+        return f"TIMESTAMP_NTZ '{value.isoformat(sep=' ')}'"
+    if isinstance(value, str):
+        return "'" + value.replace("'", "''") + "'"
+    return str(int(value))
+
+
+def _ctas(name: str, columns: str, rows: list[dict[str, Any]], cdf: bool) -> str:
+    """CREATE TABLE ... AS SELECT, so the seed rows are version 0 as in the local backend."""
+    values = ", ".join("(" + ", ".join(map(_sql_literal, r.values())) + ")" for r in rows)
+    names = ", ".join(rows[0])
+    return (
+        f"CREATE TABLE {name} TBLPROPERTIES (delta.enableChangeDataFeed = {str(cdf).lower()}) "
+        f"AS SELECT {columns} FROM VALUES {values} AS v({names})"
+    )
+
+
+@pytest.fixture(scope="module")
+def databricks_sql_backend() -> Iterator[Backend]:
+    from databricks import sql
+
+    from arango_connector.sources.databricks.databricks_sql import DatabricksSqlClient
+
+    host, http_path, token = (os.environ[v] for v in SQL_ENV)
+    catalog = os.environ.get("DATABRICKS_TEST_CATALOG", "main")
+    schema = f"{catalog}.auc_contract_{uuid.uuid4().hex[:8]}"
+    orders, customers = f"{schema}.orders", f"{schema}.customers"
+    statements = [
+        f"CREATE SCHEMA {schema}",
+        _ctas(
+            orders,
+            "CAST(order_id AS BIGINT) AS order_id, CAST(customer_id AS BIGINT) AS customer_id, "
+            "CAST(status AS STRING) AS status, CAST(ordered_at AS TIMESTAMP_NTZ) AS ordered_at",
+            SEED["main.retail.orders"],
+            cdf=True,
+        ),
+        f"UPDATE {orders} SET status = 'shipped' WHERE order_id = 101",
+        f"DELETE FROM {orders} WHERE order_id = 102",
+        f"INSERT INTO {orders} (order_id, customer_id, status) VALUES (103, 2, 'placed')",
+        _ctas(
+            customers,
+            "CAST(customer_id AS BIGINT) AS customer_id, CAST(name AS STRING) AS name, "
+            "CAST(email AS STRING) AS email",
+            SEED["main.retail.customers"],
+            cdf=False,
+        ),
+    ]
+
+    def run(*queries: str) -> None:
+        with (
+            sql.connect(server_hostname=host, http_path=http_path, access_token=token) as conn,
+            conn.cursor() as cursor,
+        ):
+            for query in queries:
+                cursor.execute(query)
+
+    try:
+        run(*statements)
+        yield Backend(
+            lambda batch_size: DatabricksSqlClient.connect(
+                host, http_path, token, batch_size=batch_size
+            ),
+            orders=parse_table_spec(f"{orders}:order_id"),
+            no_cdf=parse_table_spec(f"{customers}:customer_id"),
+            missing=parse_table_spec(f"{schema}.missing:id"),
+        )
+    finally:
+        run(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+
+
+@pytest.fixture(
+    params=[
+        "local",
+        pytest.param(
+            "sql",
+            marks=pytest.mark.skipif(
+                not all(os.environ.get(v) for v in SQL_ENV),
+                reason="Databricks SQL contract run needs " + ", ".join(SQL_ENV),
+            ),
+        ),
+    ]
+)
 def backend(request: pytest.FixtureRequest, tmp_path: Path) -> Backend:
+    if request.param == "sql":
+        backend: Backend = request.getfixturevalue("databricks_sql_backend")
+        return backend
     return _local_backend(tmp_path)
 
 
@@ -59,20 +159,20 @@ def flat(batches: Any) -> list[Any]:
 
 def test_describe(backend: Backend) -> None:
     client = backend.make_client(1000)
-    info = client.describe(ORDERS)
+    info = client.describe(backend.orders)
     assert info.version == 3
     assert info.timestamp.tzinfo is not None and info.timestamp.utcoffset() == UTC.utcoffset(None)
     assert abs((datetime.now(UTC) - info.timestamp).total_seconds()) < 600
     assert info.columns == ("order_id", "customer_id", "status", "ordered_at")
     assert info.change_feed_enabled is True
-    assert client.describe(NO_CDF).change_feed_enabled is False
+    assert client.describe(backend.no_cdf).change_feed_enabled is False
 
 
 def test_read_snapshot_at_an_older_version(backend: Backend) -> None:
     client = backend.make_client(1000)
-    rows = flat(client.read_snapshot(ORDERS, 0))
+    rows = flat(client.read_snapshot(backend.orders, 0))
     assert sorted(rows, key=lambda r: r["order_id"]) == SEED["main.retail.orders"]
-    latest = {r["order_id"]: r for r in flat(client.read_snapshot(ORDERS, 3))}
+    latest = {r["order_id"]: r for r in flat(client.read_snapshot(backend.orders, 3))}
     assert set(latest) == {100, 101, 103}
     assert latest[101]["status"] == "shipped"
     assert all(isinstance(v, PLAIN_TYPES) for r in rows for v in r.values())
@@ -80,7 +180,7 @@ def test_read_snapshot_at_an_older_version(backend: Backend) -> None:
 
 def test_read_changes(backend: Backend) -> None:
     client = backend.make_client(1000)
-    changes = flat(client.read_changes(ORDERS, 1, 3))
+    changes = flat(client.read_changes(backend.orders, 1, 3))
     assert [c.commit_version for c in changes] == sorted(c.commit_version for c in changes)
     by_type = {(c.change_type, c.row["order_id"], c.commit_version) for c in changes}
     assert by_type == {
@@ -99,24 +199,24 @@ def test_read_changes(backend: Backend) -> None:
 
 def test_batches_respect_the_batch_size(backend: Backend) -> None:
     client = backend.make_client(2)
-    assert [len(b) for b in client.read_snapshot(ORDERS, 0)] == [2, 1]
-    assert [len(b) for b in client.read_changes(ORDERS, 0, 3)] == [2, 2, 2, 1]
+    assert [len(b) for b in client.read_snapshot(backend.orders, 0)] == [2, 1]
+    assert [len(b) for b in client.read_changes(backend.orders, 0, 3)] == [2, 2, 2, 1]
 
 
 def test_table_without_change_feed(backend: Backend) -> None:
     with pytest.raises(ChangeFeedUnavailable):
-        flat(backend.make_client(1000).read_changes(NO_CDF, 0, 0))
+        flat(backend.make_client(1000).read_changes(backend.no_cdf, 0, 0))
 
 
 def test_missing_table(backend: Backend) -> None:
     client = backend.make_client(1000)
     with pytest.raises(DeltaTableNotFound):
-        client.describe(MISSING)
+        client.describe(backend.missing)
     with pytest.raises(DeltaTableNotFound):
-        flat(client.read_snapshot(MISSING, 0))
+        flat(client.read_snapshot(backend.missing, 0))
 
 
 @pytest.mark.parametrize(("start", "end"), [(4, 4), (10, 12)])
 def test_range_outside_history(backend: Backend, start: int, end: int) -> None:
     with pytest.raises(ChangeFeedUnavailable):
-        flat(backend.make_client(1000).read_changes(ORDERS, start, end))
+        flat(backend.make_client(1000).read_changes(backend.orders, start, end))
