@@ -129,8 +129,9 @@ and rows come back as plain Python values (the connector's pandas conversion is 
 Server errors are mapped by the error class at the start of the message:
 `TABLE_OR_VIEW_NOT_FOUND` and `DELTA_TABLE_NOT_FOUND` become `DeltaTableNotFound`; on a
 change read, `DELTA_MISSING_CHANGE_DATA`, `DELTA_CDC_START_VERSION_AFTER_LATEST`,
-`DELTA_VERSION_NOT_FOUND`, `DELTA_TRUNCATED_TRANSACTION_LOG` and
-`DELTA_UNSUPPORTED_TIME_TRAVEL_BEYOND_DELETED_FILE_RETENTION_DURATION` become
+`DELTA_VERSION_NOT_FOUND`, `DELTA_TRUNCATED_TRANSACTION_LOG`,
+`DELTA_UNSUPPORTED_TIME_TRAVEL_BEYOND_DELETED_FILE_RETENTION_DURATION` and
+`DELTA_CHANGE_DATA_FILE_NOT_FOUND` (change-feed files removed by `VACUUM`) become
 `ChangeFeedUnavailable` (a snapshot follows). Anything else fails the table's sync.
 
 **Contract suite against a workspace.** `tests/test_databricks_client_contract.py` runs

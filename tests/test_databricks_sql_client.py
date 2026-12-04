@@ -181,3 +181,11 @@ def test_connect(monkeypatch: pytest.MonkeyPatch) -> None:
         }
     ]
     assert sql.batch_size == 7
+
+
+def test_vacuumed_change_files_fall_back_to_a_snapshot() -> None:
+    # VACUUM removed the change-feed files the range needs.
+    sql, _ = client({"": server_error("DELTA_CHANGE_DATA_FILE_NOT_FOUND")})
+    with pytest.raises(ChangeFeedUnavailable):
+        flat(sql.read_changes(ORDERS, 1, 3))
+

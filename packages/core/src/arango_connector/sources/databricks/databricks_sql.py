@@ -34,8 +34,8 @@ _META_COLUMNS = ("_change_type", "_commit_version", "_commit_timestamp")
 
 # Error classes Databricks puts in brackets at the start of a server error message, e.g.
 # "[TABLE_OR_VIEW_NOT_FOUND] The table or view ... cannot be found." Names from Spark's
-# error-conditions.json and Delta's delta-error-classes.json. Anything else stays a
-# plain DeltaClientError.
+# error-conditions.json, Delta's delta-error-classes.json and the Databricks knowledge
+# base (DELTA_CHANGE_DATA_FILE_NOT_FOUND). Anything else stays a plain DeltaClientError.
 _NOT_FOUND = ("TABLE_OR_VIEW_NOT_FOUND", "DELTA_TABLE_NOT_FOUND")
 _FEED_UNAVAILABLE = (
     "DELTA_MISSING_CHANGE_DATA",  # feed off for a version in the range
@@ -43,6 +43,7 @@ _FEED_UNAVAILABLE = (
     "DELTA_VERSION_NOT_FOUND",  # version outside the kept history
     "DELTA_TRUNCATED_TRANSACTION_LOG",  # log needed for the range was cleaned up
     "DELTA_UNSUPPORTED_TIME_TRAVEL_BEYOND_DELETED_FILE_RETENTION_DURATION",  # vacuumed
+    "DELTA_CHANGE_DATA_FILE_NOT_FOUND",  # change-feed files removed by VACUUM
 )
 
 
