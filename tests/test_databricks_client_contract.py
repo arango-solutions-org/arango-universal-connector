@@ -36,6 +36,8 @@ from arango_connector.sources.databricks.local_delta import LocalDeltaClient
 from delta_tables import SEED, SPECS, append, delete, update
 
 LOCAL_MISSING = parse_table_spec("main.retail.missing:id")
+# The operations the sql backend's history of orders must show, versions 0 to 3.
+EXPECTED_HISTORY = ("CREATE TABLE AS SELECT", "UPDATE", "DELETE", "WRITE")
 SQL_ENV = ("DATABRICKS_HOST", "DATABRICKS_HTTP_PATH", "DATABRICKS_TOKEN")
 PLAIN_TYPES = (type(None), bool, int, float, str, Decimal, datetime, date, bytes, list, dict)
 
@@ -72,13 +74,25 @@ def _sql_literal(value: Any) -> str:
 
 
 def _ctas(name: str, columns: str, rows: list[dict[str, Any]], cdf: bool) -> str:
-    """CREATE TABLE ... AS SELECT, so the seed rows are version 0 as in the local backend."""
+    """CREATE TABLE ... AS SELECT, so the seed rows are version 0 as in the local backend.
+    Auto compaction and optimized writes are off so no maintenance versions appear."""
     values = ", ".join("(" + ", ".join(map(_sql_literal, r.values())) + ")" for r in rows)
     names = ", ".join(rows[0])
     return (
-        f"CREATE TABLE {name} TBLPROPERTIES (delta.enableChangeDataFeed = {str(cdf).lower()}) "
+        f"CREATE TABLE {name} TBLPROPERTIES (delta.enableChangeDataFeed = {str(cdf).lower()}, "
+        "delta.autoOptimize.autoCompact = false, delta.autoOptimize.optimizeWrite = false) "
         f"AS SELECT {columns} FROM VALUES {values} AS v({names})"
     )
+
+
+def _check_history(operations: list[str]) -> None:
+    """``operations`` in version order must be ``EXPECTED_HISTORY``. Extra versions the
+    workspace added (e.g. predictive optimization) skip the run instead of failing it."""
+    if operations == list(EXPECTED_HISTORY):
+        return
+    if [op for op in operations if op in EXPECTED_HISTORY] == list(EXPECTED_HISTORY):
+        pytest.skip(f"the workspace added table versions, history is {operations}")
+    raise AssertionError(f"unexpected history {operations}, wanted {list(EXPECTED_HISTORY)}")
 
 
 @pytest.fixture(scope="module")
@@ -120,8 +134,18 @@ def databricks_sql_backend() -> Iterator[Backend]:
             for query in queries:
                 cursor.execute(query)
 
+    def history(table: str) -> list[str]:
+        with (
+            sql.connect(server_hostname=host, http_path=http_path, access_token=token) as conn,
+            conn.cursor() as cursor,
+        ):
+            cursor.execute(f"DESCRIBE HISTORY {table}")
+            rows = sorted(cursor.fetchall(), key=lambda r: r["version"])
+        return [str(r["operation"]) for r in rows]
+
     try:
         run(*statements)
+        _check_history(history(orders))
         yield Backend(
             lambda batch_size: DatabricksSqlClient.connect(
                 host, http_path, token, batch_size=batch_size
@@ -220,3 +244,19 @@ def test_missing_table(backend: Backend) -> None:
 def test_range_outside_history(backend: Backend, start: int, end: int) -> None:
     with pytest.raises(ChangeFeedUnavailable):
         flat(backend.make_client(1000).read_changes(backend.orders, start, end))
+
+
+def test_history_check_accepts_exactly_the_expected_operations() -> None:
+    _check_history(list(EXPECTED_HISTORY))
+
+
+def test_history_check_skips_when_the_workspace_added_versions() -> None:
+    ops = ["CREATE TABLE AS SELECT", "UPDATE", "OPTIMIZE", "DELETE", "WRITE"]
+    with pytest.raises(pytest.skip.Exception, match="OPTIMIZE"):
+        _check_history(ops)
+
+
+@pytest.mark.parametrize("ops", [["CREATE TABLE AS SELECT", "UPDATE", "WRITE"], ["WRITE"] * 4])
+def test_history_check_fails_on_an_unexpected_history(ops: list[str]) -> None:
+    with pytest.raises(AssertionError):
+        _check_history(ops)
