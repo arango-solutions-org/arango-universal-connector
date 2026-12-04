@@ -139,7 +139,9 @@ the same tests on both backends. The `sql` run is skipped unless `DATABRICKS_HOS
 `DATABRICKS_HTTP_PATH` and `DATABRICKS_TOKEN` are set. It creates a throwaway schema
 `auc_contract_<random>` in `DATABRICKS_TEST_CATALOG` (default `main`), builds the same
 table history as the local run, and drops the schema at the end. The token's user needs
-`CREATE SCHEMA` on that catalog.
+`CREATE SCHEMA` on that catalog. The tables are created with auto compaction and
+optimized writes off; if the workspace still adds table versions (for example predictive
+optimization), the run is skipped and the skip reason shows the table history.
 
 ```bash
 DATABRICKS_HOST=... DATABRICKS_HTTP_PATH=... DATABRICKS_TOKEN=... \
