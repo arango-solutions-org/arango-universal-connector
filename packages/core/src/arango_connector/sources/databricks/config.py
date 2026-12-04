@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import NoDecode
 
 from arango_connector.config import ConnectorSettings, split_csv
@@ -48,11 +48,11 @@ def parse_table_spec(entry: str) -> TableSpec:
 
 
 class DatabricksSettings(ConnectorSettings):
-    databricks_backend: Literal["delta"] = Field(
+    databricks_backend: Literal["delta", "sql"] = Field(
         default="delta",
-        # TODO(future): "sql", a DatabricksSqlClient on databricks-sql-connector.
         description="Where tables are read from. `delta`: local Delta Lake tables under "
-        "`DATABRICKS_DELTA_ROOT` (a stand-in until Databricks access exists).",
+        "`DATABRICKS_DELTA_ROOT`. `sql`: a Databricks SQL warehouse, via "
+        "`DATABRICKS_HOST`, `DATABRICKS_HTTP_PATH` and `DATABRICKS_TOKEN`.",
     )
     databricks_workspace: str = Field(
         default="local",
@@ -70,6 +70,21 @@ class DatabricksSettings(ConnectorSettings):
         default=None,
         description="`delta` backend: local directory holding the tables; "
         "`catalog.schema.table` resolves to `{root}/{catalog}/{schema}/{table}`.",
+    )
+    databricks_host: str | None = Field(
+        default=None,
+        description="`sql` backend: the workspace host name, e.g. "
+        "`dbc-a1b2c3d4-e5f6.cloud.databricks.com` (no `https://`).",
+    )
+    databricks_http_path: str | None = Field(
+        default=None,
+        description="`sql` backend: the SQL warehouse's HTTP path, e.g. "
+        "`/sql/1.0/warehouses/abc123`.",
+    )
+    databricks_token: SecretStr | None = Field(
+        default=None,
+        description="`sql` backend: a personal access token that can read the tables. "
+        "Never logged.",
     )
     databricks_poll_interval_seconds: float = Field(
         default=60, gt=0, description="Seconds between polls."
@@ -95,4 +110,16 @@ class DatabricksSettings(ConnectorSettings):
     def _check_backend(self) -> DatabricksSettings:
         if self.databricks_backend == "delta" and self.databricks_delta_root is None:
             raise ValueError("DATABRICKS_DELTA_ROOT is required when DATABRICKS_BACKEND=delta")
+        if self.databricks_backend == "sql":
+            missing = [
+                name
+                for name, value in (
+                    ("DATABRICKS_HOST", self.databricks_host),
+                    ("DATABRICKS_HTTP_PATH", self.databricks_http_path),
+                    ("DATABRICKS_TOKEN", self.databricks_token),
+                )
+                if not value
+            ]
+            if missing:
+                raise ValueError(f"{', '.join(missing)} required when DATABRICKS_BACKEND=sql")
         return self

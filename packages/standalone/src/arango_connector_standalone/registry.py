@@ -119,7 +119,18 @@ def build_databricks_adapter(settings: CoreSettings, state: StateStore) -> Sourc
     databricks = load_settings(DatabricksSettings)
 
     def client_factory() -> DeltaTableClient:
-        # TODO(future): branch on databricks_backend; "sql" builds a DatabricksSqlClient.
+        if databricks.databricks_backend == "sql":
+            from arango_connector.sources.databricks.databricks_sql import DatabricksSqlClient
+
+            # host, http_path and token are checked by the settings
+            assert databricks.databricks_host and databricks.databricks_http_path
+            assert databricks.databricks_token is not None
+            return DatabricksSqlClient.connect(
+                databricks.databricks_host,
+                databricks.databricks_http_path,
+                databricks.databricks_token.get_secret_value(),
+                batch_size=databricks.databricks_batch_size,
+            )
         from arango_connector.sources.databricks.local_delta import LocalDeltaClient
 
         assert databricks.databricks_delta_root is not None  # checked by the settings

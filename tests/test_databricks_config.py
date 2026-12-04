@@ -13,7 +13,14 @@ from arango_connector.sources.databricks.config import DatabricksSettings, Table
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.chdir(tmp_path)  # no stray .env
-    for var in ("DATABRICKS_TABLES", "DATABRICKS_DELTA_ROOT", "DATABRICKS_BACKEND"):
+    for var in (
+        "DATABRICKS_TABLES",
+        "DATABRICKS_DELTA_ROOT",
+        "DATABRICKS_BACKEND",
+        "DATABRICKS_HOST",
+        "DATABRICKS_HTTP_PATH",
+        "DATABRICKS_TOKEN",
+    ):
         monkeypatch.delenv(var, raising=False)
 
 
@@ -63,3 +70,39 @@ def test_rejects_bad_tables(tables: str, message: str) -> None:
 def test_delta_root_required_for_delta_backend() -> None:
     with pytest.raises(ConfigError, match="DATABRICKS_DELTA_ROOT is required"):
         load_settings(DatabricksSettings, databricks_tables="a.b.c:id")
+
+
+SQL = {
+    "databricks_backend": "sql",
+    "databricks_host": "dbc-1.cloud.databricks.com",
+    "databricks_http_path": "/sql/1.0/warehouses/abc",
+    "databricks_token": "dapi-secret",
+}
+
+
+def test_sql_backend_needs_no_delta_root() -> None:
+    settings = load_settings(DatabricksSettings, databricks_tables="a.b.c:id", **SQL)
+    assert settings.databricks_backend == "sql"
+    assert settings.databricks_token is not None
+    assert settings.databricks_token.get_secret_value() == "dapi-secret"
+    assert "dapi-secret" not in repr(settings)
+
+
+@pytest.mark.parametrize("unset", ["databricks_host", "databricks_http_path", "databricks_token"])
+def test_sql_backend_requires_connection_settings(unset: str) -> None:
+    values = {**SQL, unset: ""}
+    with pytest.raises(ConfigError, match=f"{unset.upper()} required when DATABRICKS_BACKEND=sql"):
+        load_settings(DatabricksSettings, databricks_tables="a.b.c:id", **values)
+
+
+def test_sql_backend_names_every_missing_setting() -> None:
+    with pytest.raises(
+        ConfigError,
+        match="DATABRICKS_HOST, DATABRICKS_HTTP_PATH, DATABRICKS_TOKEN required",
+    ):
+        load_settings(DatabricksSettings, databricks_tables="a.b.c:id", databricks_backend="sql")
+
+
+def test_rejects_unknown_backend() -> None:
+    with pytest.raises(ConfigError, match="DATABRICKS_BACKEND"):
+        load(databricks_tables="a.b.c:id", databricks_backend="jdbc")
