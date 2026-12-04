@@ -272,8 +272,13 @@ def test_history_check_skips_when_the_workspace_added_versions() -> None:
 
 @pytest.mark.parametrize("ops", [["CREATE TABLE AS SELECT", "UPDATE", "WRITE"], ["WRITE"] * 4])
 def test_history_check_fails_on_an_unexpected_history(ops: list[str]) -> None:
-    with pytest.raises(AssertionError):
+    try:
         _check_history(ops)
+    except AssertionError:
+        return
+    except pytest.skip.Exception:
+        pytest.fail("skipped instead of failing")
+    pytest.fail("accepted an unexpected history")
 
 
 def test_clients_are_closed_even_when_the_test_fails() -> None:
