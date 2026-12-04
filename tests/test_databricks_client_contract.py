@@ -18,7 +18,8 @@ from __future__ import annotations
 import os
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from contextlib import ExitStack
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -93,6 +94,17 @@ def _check_history(operations: list[str]) -> None:
     if [op for op in operations if op in EXPECTED_HISTORY] == list(EXPECTED_HISTORY):
         pytest.skip(f"the workspace added table versions, history is {operations}")
     raise AssertionError(f"unexpected history {operations}, wanted {list(EXPECTED_HISTORY)}")
+
+
+def _closing(backend: Backend, stack: ExitStack) -> Backend:
+    """``backend`` whose clients are closed when ``stack`` exits."""
+
+    def make_client(batch_size: int) -> DeltaTableClient:
+        client = backend.make_client(batch_size)
+        stack.callback(client.close)
+        return client
+
+    return replace(backend, make_client=make_client)
 
 
 @pytest.fixture(scope="module")
@@ -170,11 +182,13 @@ def databricks_sql_backend() -> Iterator[Backend]:
         ),
     ]
 )
-def backend(request: pytest.FixtureRequest, tmp_path: Path) -> Backend:
+def backend(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Backend]:
     if request.param == "sql":
-        backend: Backend = request.getfixturevalue("databricks_sql_backend")
-        return backend
-    return _local_backend(tmp_path)
+        prepared: Backend = request.getfixturevalue("databricks_sql_backend")
+    else:
+        prepared = _local_backend(tmp_path)
+    with ExitStack() as stack:
+        yield _closing(prepared, stack)
 
 
 def flat(batches: Any) -> list[Any]:
@@ -260,3 +274,24 @@ def test_history_check_skips_when_the_workspace_added_versions() -> None:
 def test_history_check_fails_on_an_unexpected_history(ops: list[str]) -> None:
     with pytest.raises(AssertionError):
         _check_history(ops)
+
+
+def test_clients_are_closed_even_when_the_test_fails() -> None:
+    class Client:
+        closed = False
+
+        def close(self) -> None:
+            self.closed = True
+
+    made: list[Client] = []
+
+    def make(batch_size: int) -> Any:
+        made.append(Client())
+        return made[-1]
+
+    with pytest.raises(RuntimeError), ExitStack() as stack:
+        backend = _closing(Backend(make), stack)
+        backend.make_client(1)
+        backend.make_client(2)
+        raise RuntimeError("test failed")
+    assert [c.closed for c in made] == [True, True]
