@@ -189,3 +189,20 @@ def test_vacuumed_change_files_fall_back_to_a_snapshot() -> None:
     with pytest.raises(ChangeFeedUnavailable):
         flat(sql.read_changes(ORDERS, 1, 3))
 
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        [("", "", ""), ("# Partition Information", "", ""), ("# col_name", "data_type", "")],
+        [("# Clustering Information", "", ""), ("# col_name", "data_type", "comment")],
+        [("", "", ""), ("# Detailed Table Information", "", ""), ("Catalog", "main", "")],
+    ],
+)
+def test_describe_keeps_columns_named_with_a_hash(tail: list[tuple[str, str, str]]) -> None:
+    results = describe_results()
+    results[f"DESCRIBE TABLE {NAME}"] = (
+        ("col_name", "data_type", "comment"),
+        [("order_id", "bigint", None), ("#tag", "string", None), ("total", "int", None), *tail],
+    )
+    sql, _ = client(results)
+    assert sql.describe(ORDERS).columns == ("order_id", "#tag", "total")

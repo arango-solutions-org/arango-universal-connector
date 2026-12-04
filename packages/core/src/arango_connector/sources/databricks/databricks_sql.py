@@ -114,10 +114,13 @@ class DatabricksSqlClient:
         flag = self._all(f"SHOW TBLPROPERTIES {name} ({_CDF_FLAG})", table)
         columns: list[str] = []
         for row in self._all(f"DESCRIBE TABLE {name}", table):
-            # Data columns come first; a blank or "# Partition Information" row ends them.
-            if not row["col_name"] or row["col_name"].startswith("#"):
+            # Data columns come first. A blank row or a section header ("# Partition
+            # Information", "# Clustering Information", ...) ends them; Spark writes headers
+            # with an empty data_type, which a real column (even one named "#tag") never has.
+            col_name, data_type = row["col_name"], row["data_type"]
+            if not col_name or (col_name.startswith("#") and not data_type):
                 break
-            columns.append(row["col_name"])
+            columns.append(col_name)
         return TableInfo(
             version=int(latest["version"]),
             timestamp=_utc(latest["timestamp"]),
