@@ -39,6 +39,12 @@ from delta_tables import SEED, SPECS, append, delete, update
 LOCAL_MISSING = parse_table_spec("main.retail.missing:id")
 # The operations the sql backend's history of orders must show, versions 0 to 3.
 EXPECTED_HISTORY = ("CREATE TABLE AS SELECT", "UPDATE", "DELETE", "WRITE")
+# Operations workspace maintenance may add to the history. Names from Delta's
+# DeltaOperations.scala (OPTIMIZE_OPERATION_NAME, VacuumStart/VacuumEnd OPERATION_NAME);
+# auto compaction commits as OPTIMIZE (hooks/AutoCompact.scala). Predictive optimization
+# runs OPTIMIZE, VACUUM and ANALYZE (Databricks "Predictive optimization" docs); ANALYZE
+# is left out until a live run shows it adds a version and under which name.
+MAINTENANCE_OPERATIONS = frozenset({"OPTIMIZE", "VACUUM START", "VACUUM END"})
 SQL_ENV = ("DATABRICKS_HOST", "DATABRICKS_HTTP_PATH", "DATABRICKS_TOKEN")
 PLAIN_TYPES = (type(None), bool, int, float, str, Decimal, datetime, date, bytes, list, dict)
 
@@ -87,11 +93,11 @@ def _ctas(name: str, columns: str, rows: list[dict[str, Any]], cdf: bool) -> str
 
 
 def _check_history(operations: list[str]) -> None:
-    """``operations`` in version order must be ``EXPECTED_HISTORY``. Extra versions the
-    workspace added (e.g. predictive optimization) skip the run instead of failing it."""
+    """``operations`` in version order must be ``EXPECTED_HISTORY``. Extra versions from
+    known maintenance (``MAINTENANCE_OPERATIONS``) skip the run; anything else fails."""
     if operations == list(EXPECTED_HISTORY):
         return
-    if [op for op in operations if op in EXPECTED_HISTORY] == list(EXPECTED_HISTORY):
+    if [op for op in operations if op not in MAINTENANCE_OPERATIONS] == list(EXPECTED_HISTORY):
         pytest.skip(f"the workspace added table versions, history is {operations}")
     raise AssertionError(f"unexpected history {operations}, wanted {list(EXPECTED_HISTORY)}")
 
@@ -264,13 +270,22 @@ def test_history_check_accepts_exactly_the_expected_operations() -> None:
     _check_history(list(EXPECTED_HISTORY))
 
 
-def test_history_check_skips_when_the_workspace_added_versions() -> None:
-    ops = ["CREATE TABLE AS SELECT", "UPDATE", "OPTIMIZE", "DELETE", "WRITE"]
-    with pytest.raises(pytest.skip.Exception, match="OPTIMIZE"):
+@pytest.mark.parametrize("extra", ["OPTIMIZE", "VACUUM START", "VACUUM END"])
+def test_history_check_skips_when_the_workspace_added_versions(extra: str) -> None:
+    ops = ["CREATE TABLE AS SELECT", "UPDATE", extra, "DELETE", "WRITE"]
+    with pytest.raises(pytest.skip.Exception, match=extra):
         _check_history(ops)
 
 
-@pytest.mark.parametrize("ops", [["CREATE TABLE AS SELECT", "UPDATE", "WRITE"], ["WRITE"] * 4])
+@pytest.mark.parametrize(
+    "ops",
+    [
+        ["CREATE TABLE AS SELECT", "UPDATE", "WRITE"],
+        ["WRITE"] * 4,
+        ["CREATE TABLE AS SELECT", "UPDATE", "MERGE", "DELETE", "WRITE"],
+        ["CREATE TABLE AS SELECT", "UPDATE", "DELETE", "WRITE", "UPDATE"],
+    ],
+)
 def test_history_check_fails_on_an_unexpected_history(ops: list[str]) -> None:
     try:
         _check_history(ops)
