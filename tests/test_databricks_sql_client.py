@@ -176,7 +176,7 @@ def test_connect(monkeypatch: pytest.MonkeyPatch) -> None:
             "server_hostname": "host.example",
             "http_path": "/sql/1.0/warehouses/x",
             "access_token": "tok",
-            "session_configuration": {"spark.sql.session.timeZone": "UTC"},
+            "session_configuration": {"TIMEZONE": "UTC"},
             "_disable_pandas": True,
         }
     ]

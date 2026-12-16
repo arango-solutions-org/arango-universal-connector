@@ -86,7 +86,7 @@ class DatabricksSqlClient:
             http_path=http_path,
             access_token=token,
             # Naive TIMESTAMP values then read as UTC, as the normalizer assumes.
-            session_configuration={"spark.sql.session.timeZone": "UTC"},
+            session_configuration={"TIMEZONE": "UTC"},
             # Rows as Arrow's as_py() values (lists, dicts, Decimal, datetime), the same
             # types LocalDeltaClient yields, instead of pandas/numpy objects.
             _disable_pandas=True,
