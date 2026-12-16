@@ -82,12 +82,14 @@ def _sql_literal(value: Any) -> str:
 
 def _ctas(name: str, columns: str, rows: list[dict[str, Any]], cdf: bool) -> str:
     """CREATE TABLE ... AS SELECT, so the seed rows are version 0 as in the local backend.
-    Auto compaction and optimized writes are off so no maintenance versions appear."""
+    Auto compaction, optimized writes and deletion vectors are off so no maintenance
+    versions appear (UPDATE and DELETE otherwise trigger an automatic OPTIMIZE)."""
     values = ", ".join("(" + ", ".join(map(_sql_literal, r.values())) + ")" for r in rows)
     names = ", ".join(rows[0])
     return (
         f"CREATE TABLE {name} TBLPROPERTIES (delta.enableChangeDataFeed = {str(cdf).lower()}, "
-        "delta.autoOptimize.autoCompact = false, delta.autoOptimize.optimizeWrite = false) "
+        "delta.autoOptimize.autoCompact = false, delta.autoOptimize.optimizeWrite = false, "
+        "delta.enableDeletionVectors = false) "
         f"AS SELECT {columns} FROM VALUES {values} AS v({names})"
     )
 
