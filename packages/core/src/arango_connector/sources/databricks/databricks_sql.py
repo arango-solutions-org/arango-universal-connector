@@ -108,10 +108,15 @@ class DatabricksSqlClient:
     def _all(self, query: str, table: TableSpec) -> list[dict[str, Any]]:
         return [row for batch in self._batches(query, table) for row in batch]
 
+    def _change_feed_enabled(self, table: TableSpec) -> bool:
+        flag = self._all(f"SHOW TBLPROPERTIES {_quoted(table)} ({_CDF_FLAG})", table)
+        # A missing property comes back as a "does not have property" message.
+        return bool(flag) and str(flag[0]["value"]).lower() == "true"
+
     def describe(self, table: TableSpec) -> TableInfo:
         name = _quoted(table)
         latest = self._all(f"DESCRIBE HISTORY {name} LIMIT 1", table)[0]
-        flag = self._all(f"SHOW TBLPROPERTIES {name} ({_CDF_FLAG})", table)
+        change_feed_enabled = self._change_feed_enabled(table)
         columns: list[str] = []
         for row in self._all(f"DESCRIBE TABLE {name}", table):
             # Data columns come first. A blank row or a section header ("# Partition
@@ -125,8 +130,7 @@ class DatabricksSqlClient:
             version=int(latest["version"]),
             timestamp=_utc(latest["timestamp"]),
             columns=tuple(columns),
-            # A missing property comes back as a "does not have property" message.
-            change_feed_enabled=bool(flag) and str(flag[0]["value"]).lower() == "true",
+            change_feed_enabled=change_feed_enabled,
         )
 
     def read_snapshot(self, table: TableSpec, version: int) -> Iterator[list[dict[str, Any]]]:
@@ -137,6 +141,10 @@ class DatabricksSqlClient:
     def read_changes(
         self, table: TableSpec, start_version: int, end_version: int
     ) -> Iterator[list[ChangeRow]]:
+        # table_changes() returns rows even for a table whose change feed is off, instead of
+        # failing as the local Delta backend does, so check the property first.
+        if not self._change_feed_enabled(table):
+            raise ChangeFeedUnavailable(f"{table.name}: {_CDF_FLAG} is not true")
         query = (
             f"SELECT * FROM table_changes('{table.name}', {int(start_version)}, "
             f"{int(end_version)}) ORDER BY _commit_version"

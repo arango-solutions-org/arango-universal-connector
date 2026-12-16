@@ -25,6 +25,10 @@ ORDERS = parse_table_spec("main.retail.orders:order_id")
 NAME = "`main`.`retail`.`orders`"
 COMMIT = datetime(2024, 6, 1, 12, 0)
 META = ("_change_type", "_commit_version", "_commit_timestamp")
+# read_changes checks the change-feed property before reading.
+FEED_ON = {
+    f"SHOW TBLPROPERTIES {NAME}": (("key", "value"), [("delta.enableChangeDataFeed", "true")])
+}
 
 
 def describe_results(flag: str = "true") -> dict[str, Any]:
@@ -98,9 +102,9 @@ def test_read_changes_sql_metadata_and_timestamps() -> None:
         (101, "shipped", "update_postimage", 1, COMMIT),
         (103, "placed", "insert", 3, datetime(2024, 6, 1, 14, 0, tzinfo=plus_two)),
     ]
-    sql, connection = client({"SELECT": (("order_id", "status", *META), rows)})
+    sql, connection = client({**FEED_ON, "SELECT": (("order_id", "status", *META), rows)})
     changes = flat(sql.read_changes(ORDERS, 1, 3))
-    assert connection.queries == [
+    assert connection.queries[1:] == [
         "SELECT * FROM table_changes('main.retail.orders', 1, 3) ORDER BY _commit_version"
     ]
     assert [(c.change_type, c.commit_version, c.row) for c in changes] == [
@@ -115,7 +119,7 @@ def test_read_changes_sql_metadata_and_timestamps() -> None:
 
 def test_read_changes_batches() -> None:
     rows = [(i, "insert", i, COMMIT) for i in range(3)]
-    sql, _ = client({"SELECT": (("order_id", *META), rows)}, batch_size=2)
+    sql, _ = client({**FEED_ON, "SELECT": (("order_id", *META), rows)}, batch_size=2)
     assert [len(b) for b in sql.read_changes(ORDERS, 0, 2)] == [2, 1]
 
 
@@ -136,7 +140,7 @@ def test_missing_table(error_class: str) -> None:
 
 @pytest.mark.parametrize("error_class", databricks_sql._FEED_UNAVAILABLE)
 def test_change_feed_unavailable(error_class: str) -> None:
-    sql, _ = client({"": server_error(error_class)})
+    sql, _ = client({**FEED_ON, "SELECT": server_error(error_class)})
     with pytest.raises(ChangeFeedUnavailable):
         flat(sql.read_changes(ORDERS, 4, 4))
     # Only change reads fall back to a snapshot; a snapshot error stays a plain error.
@@ -156,6 +160,7 @@ def test_other_server_errors_are_client_errors() -> None:
 
 def test_errors_while_fetching_are_mapped() -> None:
     sql, connection = client({"SELECT": (("order_id", *META), [(1, "insert", 0, COMMIT)])})
+    sql._change_feed_enabled = lambda table: True  # the fake fails every fetch
     connection.fail_on_fetch = server_error("DELTA_MISSING_CHANGE_DATA")
     with pytest.raises(ChangeFeedUnavailable):
         flat(sql.read_changes(ORDERS, 0, 0))
@@ -185,7 +190,7 @@ def test_connect(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_vacuumed_change_files_fall_back_to_a_snapshot() -> None:
     # VACUUM removed the change-feed files the range needs.
-    sql, _ = client({"": server_error("DELTA_CHANGE_DATA_FILE_NOT_FOUND")})
+    sql, _ = client({**FEED_ON, "SELECT": server_error("DELTA_CHANGE_DATA_FILE_NOT_FOUND")})
     with pytest.raises(ChangeFeedUnavailable):
         flat(sql.read_changes(ORDERS, 1, 3))
 
@@ -206,3 +211,15 @@ def test_describe_keeps_columns_named_with_a_hash(tail: list[tuple[str, str, str
     )
     sql, _ = client(results)
     assert sql.describe(ORDERS).columns == ("order_id", "#tag", "total")
+
+
+@pytest.mark.parametrize(
+    "flag", ["false", "Table does not have property: delta.enableChangeDataFeed"]
+)
+def test_read_changes_with_change_feed_off(flag: str) -> None:
+    # Databricks table_changes() returns rows for a table whose change feed is off, so the
+    # client checks the property itself and lets the caller fall back to a snapshot.
+    sql, connection = client({**describe_results(flag), "SELECT": (("order_id", *META), [])})
+    with pytest.raises(ChangeFeedUnavailable):
+        flat(sql.read_changes(ORDERS, 1, 3))
+    assert connection.queries == [f"SHOW TBLPROPERTIES {NAME} (delta.enableChangeDataFeed)"]
