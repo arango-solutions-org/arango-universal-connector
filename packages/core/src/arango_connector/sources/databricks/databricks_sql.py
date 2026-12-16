@@ -146,7 +146,7 @@ class DatabricksSqlClient:
         if not self._change_feed_enabled(table):
             raise ChangeFeedUnavailable(f"{table.name}: {_CDF_FLAG} is not true")
         query = (
-            f"SELECT * FROM table_changes('{table.name}', {int(start_version)}, "
+            f"SELECT * FROM table_changes('{_quoted(table)}', {int(start_version)}, "
             f"{int(end_version)}) ORDER BY _commit_version"
         )
         for batch in self._batches(query, table, changes=True):

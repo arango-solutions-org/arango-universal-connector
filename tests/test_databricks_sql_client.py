@@ -105,7 +105,7 @@ def test_read_changes_sql_metadata_and_timestamps() -> None:
     sql, connection = client({**FEED_ON, "SELECT": (("order_id", "status", *META), rows)})
     changes = flat(sql.read_changes(ORDERS, 1, 3))
     assert connection.queries[1:] == [
-        "SELECT * FROM table_changes('main.retail.orders', 1, 3) ORDER BY _commit_version"
+        f"SELECT * FROM table_changes('{NAME}', 1, 3) ORDER BY _commit_version"
     ]
     assert [(c.change_type, c.commit_version, c.row) for c in changes] == [
         ("update_preimage", 1, {"order_id": 101, "status": "placed"}),
