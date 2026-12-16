@@ -106,8 +106,8 @@ Rows are fetched `DATABRICKS_BATCH_SIZE` at a time. The session time zone is set
 and rows come back as plain Python values (the connector's pandas conversion is off).
 
 1. **Install the extra.** The connector library is optional:
-   `arango-connector-core[databricks]`. `uv sync` installs it for development; the
-   Docker image does not include it yet (see [Not supported yet](#not-supported-yet)).
+   `arango-connector-core[databricks]`. `uv sync` installs it for development, and the
+   Docker image includes it.
 2. **Get the connection details.** In the workspace (a free trial works), open a SQL
    warehouse's connection details: they show the server hostname
    (`DATABRICKS_HOST`, without `https://`) and the HTTP path
@@ -255,9 +255,7 @@ is a secret setting: it is never logged or included in configuration errors.
 
 Each has a `TODO(future):` at its extension point.
 
-- **The `sql` backend in the Docker image.** The image installs `arango-connector`
-  without the `databricks` extra, so `DATABRICKS_BACKEND=sql` fails there with an
-  install hint. Authentication is a personal access token only (no OAuth).
+- **OAuth for the `sql` backend.** Authentication is a personal access token only.
 - **Deletes.** Applying them needs a delete operation on `Envelope` and `Sink`.
 - **Tables without the change feed** (watermark polling), views, and Delta roots in
   object storage.

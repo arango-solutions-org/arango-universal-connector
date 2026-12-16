@@ -38,9 +38,15 @@ dependencies = [
     { name = "tenacity" },
 ]
 
+[package.optional-dependencies]
+databricks = [
+    { name = "arango-connector-core", extra = ["databricks"] },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "arango-connector-core", editable = "packages/core" },
+    { name = "arango-connector-core", extras = ["databricks"], marker = "extra == 'databricks'", editable = "packages/core" },
     { name = "pydantic", specifier = ">=2.6" },
     { name = "pydantic-settings", specifier = ">=2.2" },
     { name = "python-arango", specifier = ">=8.0" },
@@ -48,6 +54,7 @@ requires-dist = [
     { name = "slack-bolt", specifier = ">=1.18" },
     { name = "tenacity", specifier = ">=8.2" },
 ]
+provides-extras = ["databricks"]
 
 [[package]]
 name = "arango-connector-core"

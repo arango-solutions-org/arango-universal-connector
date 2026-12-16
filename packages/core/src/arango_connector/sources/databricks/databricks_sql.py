@@ -23,7 +23,6 @@ try:
     from databricks import sql
     from databricks.sql.exc import Error as SqlError
 except ImportError as exc:  # pragma: no cover - depends on the install
-    # TODO(future): ship the extra in the Docker image (packages/standalone/Dockerfile).
     raise ImportError(
         "DATABRICKS_BACKEND=sql needs databricks-sql-connector: install "
         "arango-connector-core[databricks]"
@@ -84,6 +83,7 @@ class DatabricksSqlClient:
         connection = sql.connect(
             server_hostname=host,
             http_path=http_path,
+            # TODO(future): OAuth; a personal access token is the only auth today.
             access_token=token,
             # Naive TIMESTAMP values then read as UTC, as the normalizer assumes.
             session_configuration={"TIMEZONE": "UTC"},
