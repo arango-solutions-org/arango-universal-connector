@@ -401,9 +401,6 @@ the extension points, and the "Not supported yet" section of each source's page.
 - Graph modeling beyond table rows: `SINK=arango_graph` maps `row` envelopes only
   (Slack, Gmail and Jira into a graph, and identity resolution, come later), and there
   is no ArangoSearch. See [the graph sink's limitations](docs/graph-sink.md#limitations).
-- Databricks: the SQL warehouse backend (`DATABRICKS_BACKEND=sql`) has not yet been run
-  against a real workspace; its contract suite is gated on credentials. See
-  [its page](docs/sources/databricks.md#real-databricks-sql-warehouse).
 - Queues, batching, and a dead-letter collection.
 - More sources: IMAP (SE-136), webhook / HTTP ingest (SE-137), Teams, SharePoint, …
 - Running more than one source per process (SE-132); run one container per source for

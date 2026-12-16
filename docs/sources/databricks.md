@@ -11,7 +11,7 @@ Inserts and updates arrive within about one poll interval.
 > default) reads open-source Delta Lake tables from a local directory with
 > [delta-rs](https://delta-io.github.io/delta-rs/), for local development. Both run the
 > same client contract tests; settings names, keys, cursors and document shape are the
-> same for both. The `sql` backend has not yet been run against a real workspace.
+> same for both. The `sql` contract suite passes on a real SQL warehouse.
 
 Pair it with [`SINK=arango_graph`](../graph-sink.md) to write rows as vertices and edges
 of a named graph, or with the default `SINK=arango` to store each row as an envelope.
@@ -100,7 +100,7 @@ The `sql` backend runs every read as SQL on a SQL warehouse:
 |---|---|
 | `describe` | `DESCRIBE HISTORY t LIMIT 1`, `SHOW TBLPROPERTIES t (delta.enableChangeDataFeed)`, `DESCRIBE TABLE t` |
 | `read_snapshot` | `SELECT * FROM t VERSION AS OF v` |
-| `read_changes` | `SELECT * FROM table_changes('t', start, end) ORDER BY _commit_version` |
+| `read_changes` | `SHOW TBLPROPERTIES t (delta.enableChangeDataFeed)`, then `SELECT * FROM table_changes('t', start, end) ORDER BY _commit_version` |
 
 Rows are fetched `DATABRICKS_BATCH_SIZE` at a time. The session time zone is set to UTC,
 and rows come back as plain Python values (the connector's pandas conversion is off).
@@ -132,15 +132,18 @@ change read, `DELTA_MISSING_CHANGE_DATA`, `DELTA_CDC_START_VERSION_AFTER_LATEST`
 `DELTA_VERSION_NOT_FOUND`, `DELTA_TRUNCATED_TRANSACTION_LOG`,
 `DELTA_UNSUPPORTED_TIME_TRAVEL_BEYOND_DELETED_FILE_RETENTION_DURATION` and
 `DELTA_CHANGE_DATA_FILE_NOT_FOUND` (change-feed files removed by `VACUUM`) become
-`ChangeFeedUnavailable` (a snapshot follows). Anything else fails the table's sync.
+`ChangeFeedUnavailable` (a snapshot follows). A change read on a table whose
+`delta.enableChangeDataFeed` is not `true` also raises `ChangeFeedUnavailable`, because
+`table_changes` returns rows for it instead of an error. Anything else fails the table's
+sync.
 
 **Contract suite against a workspace.** `tests/test_databricks_client_contract.py` runs
 the same tests on both backends. The `sql` run is skipped unless `DATABRICKS_HOST`,
 `DATABRICKS_HTTP_PATH` and `DATABRICKS_TOKEN` are set. It creates a throwaway schema
 `auc_contract_<random>` in `DATABRICKS_TEST_CATALOG` (default `main`), builds the same
 table history as the local run, and drops the schema at the end. The token's user needs
-`CREATE SCHEMA` on that catalog. The tables are created with auto compaction and
-optimized writes off; if the workspace still adds table versions (for example predictive
+`CREATE SCHEMA` on that catalog. The tables are created with auto compaction,
+optimized writes and deletion vectors off; if the workspace still adds table versions (for example predictive
 optimization), the run is skipped and the skip reason shows the table history.
 
 ```bash
