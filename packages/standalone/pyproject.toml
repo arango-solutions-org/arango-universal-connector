@@ -13,6 +13,10 @@ dependencies = [
     "requests>=2.31",
 ]
 
+[project.optional-dependencies]
+# DATABRICKS_BACKEND=sql; the Docker image installs it
+databricks = ["arango-connector-core[databricks]"]
+
 [project.scripts]
 arango-connector = "arango_connector_standalone.main:main"
 arango-connector-reconcile-expiry = "arango_connector_standalone.maintenance:main"

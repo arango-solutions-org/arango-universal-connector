@@ -1,8 +1,8 @@
 """The contract between the Databricks adapter and whatever reads the Delta tables.
 
-``LocalDeltaClient`` (delta-rs on a local directory) implements it today.
-TODO(future): ``DatabricksSqlClient`` on databricks-sql-connector, against the same
-contract tests (tests/test_databricks_client_contract.py).
+``LocalDeltaClient`` (delta-rs on a local directory) and ``DatabricksSqlClient``
+(databricks-sql-connector on a SQL warehouse) implement it; both run the same contract
+tests (tests/test_databricks_client_contract.py).
 """
 
 from __future__ import annotations

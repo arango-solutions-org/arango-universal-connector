@@ -17,11 +17,11 @@ WORKDIR /app
 COPY pyproject.toml uv.lock README.md ./
 COPY packages/core/pyproject.toml packages/core/
 COPY packages/standalone/pyproject.toml packages/standalone/
-RUN uv sync --frozen --no-dev --package arango-connector --no-install-workspace
+RUN uv sync --frozen --no-dev --package arango-connector --extra databricks --no-install-workspace
 
 COPY packages/core/src packages/core/src
 COPY packages/standalone/src packages/standalone/src
-RUN uv sync --frozen --no-dev --package arango-connector --no-editable
+RUN uv sync --frozen --no-dev --package arango-connector --extra databricks --no-editable
 
 RUN useradd --create-home --uid 10001 connector \
     && mkdir -p /data \
