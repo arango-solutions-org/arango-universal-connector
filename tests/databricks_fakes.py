@@ -102,3 +102,63 @@ class FakeDeltaClient:
 
     def close(self) -> None:
         self.closed = True
+
+
+class FakeSqlCursor:
+    """A DB-API cursor over the scripted results of a ``FakeSqlConnection``."""
+
+    def __init__(self, connection: FakeSqlConnection) -> None:
+        self._connection = connection
+        self.description: list[tuple[str]] | None = None
+        self._rows: list[tuple[Any, ...]] = []
+        self._fail_on_fetch: Exception | None = None
+
+    def __enter__(self) -> FakeSqlCursor:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._connection.cursors_closed += 1
+
+    def execute(self, query: str) -> None:
+        self._connection.queries.append(query)
+        result = self._connection.result_for(query)
+        if isinstance(result, Exception):
+            raise result
+        columns, rows = result
+        self.description = [(c,) for c in columns]
+        self._rows = list(rows)
+        self._fail_on_fetch = self._connection.fail_on_fetch
+
+    def fetchmany(self, size: int) -> list[tuple[Any, ...]]:
+        if self._fail_on_fetch is not None:
+            raise self._fail_on_fetch
+        self._connection.fetch_sizes.append(size)
+        batch, self._rows = self._rows[:size], self._rows[size:]
+        return batch
+
+
+SqlResult = tuple[tuple[str, ...], list[tuple[Any, ...]]] | Exception
+
+
+class FakeSqlConnection:
+    """Answers each query with the result registered for the longest matching prefix."""
+
+    def __init__(self, results: dict[str, SqlResult]) -> None:
+        self.results = results
+        self.queries: list[str] = []
+        self.fetch_sizes: list[int] = []
+        self.fail_on_fetch: Exception | None = None
+        self.cursors_closed = 0
+        self.closed = False
+
+    def result_for(self, query: str) -> SqlResult:
+        prefixes = [p for p in self.results if query.startswith(p)]
+        if not prefixes:
+            raise AssertionError(f"unexpected query: {query}")
+        return self.results[max(prefixes, key=len)]
+
+    def cursor(self) -> FakeSqlCursor:
+        return FakeSqlCursor(self)
+
+    def close(self) -> None:
+        self.closed = True

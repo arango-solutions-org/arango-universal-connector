@@ -38,7 +38,7 @@ privacy notes and troubleshooting.
 | Slack | `slack` | `message` | push (Socket Mode) | `channel_history`, `get_thread` | Messages, thread replies and edits from allowlisted channels, in real time. | [Slack docs](docs/sources/slack.md) |
 | Gmail | `gmail` | `email`, `attachment` | poll (Gmail history API) | `export`, `get_thread`, `search` | Email from selected mailboxes and labels, incrementally, with optional attachments and text extraction. | [Gmail docs](docs/sources/gmail.md) |
 | Jira | `jira` | `issue`, `comment` | poll (incremental JQL) | `export`, `get_issue`, `search` | Issues and comments from selected Jira Cloud projects, incrementally. | [Jira docs](docs/sources/jira.md) |
-| Databricks | `databricks` | `row` | poll (Delta change data feed) | — | Rows of selected Delta tables: a snapshot, then their change data feed. Local Delta Lake tables stand in for Databricks for now. | [Databricks docs](docs/sources/databricks.md) |
+| Databricks | `databricks` | `row` | poll (Delta change data feed) | — | Rows of selected Delta tables: a snapshot, then their change data feed. Reads a Databricks SQL warehouse or local Delta Lake tables. | [Databricks docs](docs/sources/databricks.md) |
 <!-- END GENERATED: catalogue -->
 
 ## What it does
@@ -401,8 +401,6 @@ the extension points, and the "Not supported yet" section of each source's page.
 - Graph modeling beyond table rows: `SINK=arango_graph` maps `row` envelopes only
   (Slack, Gmail and Jira into a graph, and identity resolution, come later), and there
   is no ArangoSearch. See [the graph sink's limitations](docs/graph-sink.md#limitations).
-- Real Databricks: the Databricks source reads local Delta Lake tables for now. See
-  [its page](docs/sources/databricks.md#not-supported-yet).
 - Queues, batching, and a dead-letter collection.
 - More sources: IMAP (SE-136), webhook / HTTP ingest (SE-137), Teams, SharePoint, …
 - Running more than one source per process (SE-132); run one container per source for

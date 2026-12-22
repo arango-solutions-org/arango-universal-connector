@@ -51,7 +51,7 @@ SOURCE_INFO: dict[str, SourceInfo] = {
     "databricks": SourceInfo(
         title="Databricks",
         summary="Rows of selected Delta tables: a snapshot, then their change data feed. "
-        "Local Delta Lake tables stand in for Databricks for now.",
+        "Reads a Databricks SQL warehouse or local Delta Lake tables.",
         kinds=("row",),
         delivery="poll (Delta change data feed)",
         settings="arango_connector.sources.databricks.config:DatabricksSettings",

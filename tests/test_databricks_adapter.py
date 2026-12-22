@@ -184,3 +184,42 @@ def test_registry_builds_the_adapter(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     adapter = build_source(settings, InMemoryStateStore())
     assert isinstance(adapter, DatabricksPollingAdapter)
     assert adapter.name == "databricks"
+
+
+def test_registry_picks_the_client_for_the_backend(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from arango_connector.sources.databricks.databricks_sql import DatabricksSqlClient
+    from arango_connector.sources.databricks.local_delta import LocalDeltaClient
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DATABRICKS_TABLES", "main.retail.orders:order_id")
+    monkeypatch.setenv("DATABRICKS_DELTA_ROOT", str(tmp_path))
+    monkeypatch.setenv("DATABRICKS_BATCH_SIZE", "7")
+    settings = CoreSettings(source="databricks", arango_password="x")  # type: ignore[arg-type]
+
+    delta = build_source(settings, InMemoryStateStore())
+    assert isinstance(delta, DatabricksPollingAdapter)
+    assert isinstance(delta._client_factory(), LocalDeltaClient)
+
+    calls: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(
+        DatabricksSqlClient,
+        "connect",
+        classmethod(lambda cls, *args, **kw: calls.append((*args, kw)) or "sql-client"),
+    )
+    monkeypatch.setenv("DATABRICKS_BACKEND", "sql")
+    monkeypatch.setenv("DATABRICKS_HOST", "dbc-1.cloud.databricks.com")
+    monkeypatch.setenv("DATABRICKS_HTTP_PATH", "/sql/1.0/warehouses/abc")
+    monkeypatch.setenv("DATABRICKS_TOKEN", "dapi-secret")
+    sql = build_source(settings, InMemoryStateStore())
+    assert isinstance(sql, DatabricksPollingAdapter)
+    assert sql._client_factory() == "sql-client"
+    assert calls == [
+        (
+            "dbc-1.cloud.databricks.com",
+            "/sql/1.0/warehouses/abc",
+            "dapi-secret",
+            {"batch_size": 7},
+        )
+    ]
