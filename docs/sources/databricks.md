@@ -105,17 +105,14 @@ The `sql` backend runs every read as SQL on a SQL warehouse:
 Rows are fetched `DATABRICKS_BATCH_SIZE` at a time. The session time zone is set to UTC,
 and rows come back as plain Python values (the connector's pandas conversion is off).
 
-1. **Install the extra.** The connector library is optional:
-   `arango-connector-core[databricks]`. `uv sync` installs it for development, and the
-   Docker image includes it.
-2. **Get the connection details.** In the workspace (a free trial works), open a SQL
+1. **Get the connection details.** In the workspace (a free trial works), open a SQL
    warehouse's connection details: they show the server hostname
    (`DATABRICKS_HOST`, without `https://`) and the HTTP path
    (`DATABRICKS_HTTP_PATH`). Create a personal access token for `DATABRICKS_TOKEN`. The
    token's user needs to read the tables (`USE CATALOG`, `USE SCHEMA`, `SELECT`) and
    use the warehouse.
-3. **Turn on the change data feed** for each table (see [Setup](#setup)).
-4. **Run it**, e.g. against the local Arango:
+2. **Turn on the change data feed** for each table (see [Setup](#setup)).
+3. **Run it**, e.g. against the local Arango:
 
    ```bash
    SOURCE=databricks DATABRICKS_BACKEND=sql DATABRICKS_WORKSPACE=my-workspace \

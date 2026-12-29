@@ -17,11 +17,8 @@ dependencies = [
     "deltalake>=1.7",
     "pyarrow>=18",
     "pyyaml>=6.0",
+    "databricks-sql-connector[pyarrow]>=4.0",
 ]
-
-[project.optional-dependencies]
-# DATABRICKS_BACKEND=sql
-databricks = ["databricks-sql-connector[pyarrow]>=4.0"]
 
 [project.scripts]
 arango-connector-gmail-auth = "arango_connector.sources.gmail.auth:auth_main"

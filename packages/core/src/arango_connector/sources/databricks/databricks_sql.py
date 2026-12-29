@@ -1,7 +1,7 @@
 """``DeltaTableClient`` on a Databricks SQL warehouse via databricks-sql-connector.
 
 The only module allowed to import ``databricks.sql``. The registry imports it only for
-``DATABRICKS_BACKEND=sql``, so the ``delta`` backend never needs the package.
+``DATABRICKS_BACKEND=sql``, so the ``delta`` backend never loads the package.
 """
 
 from __future__ import annotations
@@ -9,6 +9,9 @@ from __future__ import annotations
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
+
+from databricks import sql
+from databricks.sql.exc import Error as SqlError
 
 from arango_connector.sources.databricks.client import (
     ChangeFeedUnavailable,
@@ -18,15 +21,6 @@ from arango_connector.sources.databricks.client import (
     TableInfo,
 )
 from arango_connector.sources.databricks.config import TableSpec
-
-try:
-    from databricks import sql
-    from databricks.sql.exc import Error as SqlError
-except ImportError as exc:  # pragma: no cover - depends on the install
-    raise ImportError(
-        "DATABRICKS_BACKEND=sql needs databricks-sql-connector: install "
-        "arango-connector-core[databricks]"
-    ) from exc
 
 _CDF_FLAG = "delta.enableChangeDataFeed"
 _META_COLUMNS = ("_change_type", "_commit_version", "_commit_timestamp")
