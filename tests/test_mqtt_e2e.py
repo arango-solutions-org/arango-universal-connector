@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -28,8 +29,7 @@ from arango_connector.config import load_settings
 from arango_connector.sources.mqtt.client import MqttError
 from arango_connector_standalone.config import CoreSettings
 from arango_connector_standalone.pipeline import Pipeline
-from arango_connector_standalone.registry import build_sink, build_source
-from arango_connector_standalone.state.memory import InMemoryStateStore
+from arango_connector_standalone.registry import build_sink, build_source, build_state_store
 from mqtt_fakes import FLEET_TABLES
 
 if TYPE_CHECKING:
@@ -150,13 +150,37 @@ class Harness:
         for name, value in values.items():
             self.monkeypatch.setenv(name, value)
 
+    def broker_drops(self) -> int:
+        """How many messages the broker says it has dropped, for all its clients."""
+        counts: list[int] = []
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+        client.on_message = lambda _c, _u, message: counts.append(int(message.payload))
+        client.connect(HOST, int(PORT))
+        client.subscribe("$SYS/broker/publish/messages/dropped")
+        client.loop_start()
+        wait_for(lambda: bool(counts), "the broker's count")
+        client.disconnect()
+        client.loop_stop()
+        return counts[-1]
+
+    def end_session(self) -> None:
+        """Have the broker forget this test's connector, and stop queueing for it."""
+        client = mqtt.Client(
+            mqtt.CallbackAPIVersion.VERSION2, client_id=f"test-{self.run}", protocol=mqtt.MQTTv5
+        )
+        client.connect(HOST, int(PORT), clean_start=True)
+        client.loop_start()
+        wait_for(client.is_connected, "a clean session")
+        client.disconnect()
+        client.loop_stop()
+
     def graph(self) -> None:
         # The company level is this run's own, so runs never see each other's messages.
         self.env(SINK="arango_graph", MQTT_TOPICS="{company}/{depot}/{truck}/telemetry")
 
     def pipeline(self) -> Pipeline:
         settings = load_settings(CoreSettings)
-        state = InMemoryStateStore()
+        state = build_state_store(settings)
         return Pipeline(
             build_source(settings, state),
             build_sink(settings),
@@ -247,8 +271,12 @@ class Harness:
 
 
 @pytest.fixture
-def harness(arango_conn: ArangoConn, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Harness:
-    return Harness(arango_conn, tmp_path, monkeypatch)
+def harness(
+    arango_conn: ArangoConn, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Harness]:
+    harness = Harness(arango_conn, tmp_path, monkeypatch)
+    yield harness
+    harness.end_session()
 
 
 def ns(*numbers: int) -> list[dict[str, int]]:
@@ -410,6 +438,53 @@ def test_an_arango_outage_goes_to_the_dead_letter_file(
         harness.publish(*ns(3))
         harness.wait_for_numbers([1, 3])
     assert harness.dead_letters()[0]["payload"]["data"] == {"n": 2}
+
+
+# -- nothing is lost silently ------------------------------------------------------
+
+
+def test_messages_the_broker_dropped_are_reported(
+    harness: Harness, caplog: pytest.LogCaptureFixture
+) -> None:
+    def reported() -> int:
+        found = re.findall(r"dropped by=broker count=(\d+) .*cause=.queue overrun", caplog.text)
+        return sum(int(n) for n in found)
+
+    time.sleep(3)  # the broker updates its count every 2 seconds
+    before = harness.broker_drops()
+    with harness.running() as pipeline:
+        wait_for(lambda: pipeline.source._broker_reported == before, "the count")  # type: ignore[attr-defined]
+    caplog.clear()  # what earlier tests lost
+    harness.publish(*ns(*range(1150)))  # the broker holds 1,000
+    time.sleep(3)
+    # At least ours. Other clients of this broker may have lost some too.
+    dropped = harness.broker_drops() - before
+    assert dropped >= 150
+    with harness.running():
+        wait_for(lambda: reported() == dropped, "the report")
+        wait_for(lambda: len(harness.docs()) == 1000, "documents")
+    assert "while this connector was disconnected" in caplog.text
+
+
+def test_an_expired_session_is_reported(harness: Harness, caplog: pytest.LogCaptureFixture) -> None:
+    harness.env(MQTT_SESSION_EXPIRY="1s")
+    with harness.running():
+        harness.publish(*ns(1))
+        harness.wait_for_numbers([1])
+    time.sleep(2.5)
+    harness.publish(*ns(2))
+    assert "mqtt_session_lost" not in caplog.text
+    with harness.running():
+        harness.publish(*ns(3))
+        harness.wait_for_numbers([1, 3])
+    assert "mqtt_session_lost" in caplog.text
+
+
+def test_a_broker_without_a_drop_count_still_works(harness: Harness) -> None:
+    harness.env(MQTT_DROPPED_TOPIC="no/such/count")
+    with harness.running():
+        harness.publish(*ns(1))
+        harness.wait_for_numbers([1])
 
 
 # -- retained messages -----------------------------------------------------------

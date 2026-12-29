@@ -84,6 +84,11 @@ class MqttSettings(ConnectorSettings):
         description="Unacknowledged messages the broker may send at once; the rest wait on the "
         "broker. MQTT 5 only.",
     )
+    mqtt_dropped_topic: str | None = Field(
+        default="$SYS/broker/publish/messages/dropped",
+        description="Topic where the broker publishes how many messages it has dropped, so the "
+        "connector can report them. The default is Mosquitto's. Leave empty to turn this off.",
+    )
     mqtt_key_type: KeyType = Field(
         default="uuid7",
         description="What a message's key is built from. `datafield`: the topic and "
@@ -157,7 +162,12 @@ class MqttSettings(ConnectorSettings):
         return value
 
     @field_validator(
-        "mqtt_username", "mqtt_password", "mqtt_broker_name", "mqtt_time_field", mode="before"
+        "mqtt_username",
+        "mqtt_password",
+        "mqtt_broker_name",
+        "mqtt_time_field",
+        "mqtt_dropped_topic",
+        mode="before",
     )
     @classmethod
     def _blank_is_unset(cls, value: Any) -> Any:

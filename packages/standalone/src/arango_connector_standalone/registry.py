@@ -148,7 +148,7 @@ def build_databricks_adapter(settings: CoreSettings, state: StateStore) -> Sourc
 
 
 def build_mqtt_adapter(settings: CoreSettings, state: StateStore) -> SourceAdapter:
-    """Build the MQTT adapter. The broker keeps its place, so ``state`` is unused."""
+    """Build the MQTT adapter. ``state`` holds what it needs to report lost messages."""
     from arango_connector.sources.mqtt.client import PahoMqttClient
     from arango_connector.sources.mqtt.config import MqttSettings
     from arango_connector.sources.mqtt.normalize import NormalizeOptions
@@ -175,6 +175,7 @@ def build_mqtt_adapter(settings: CoreSettings, state: StateStore) -> SourceAdapt
         ca_file=mqtt.mqtt_ca_file,
         cert_file=mqtt.mqtt_cert_file,
         key_file=mqtt.mqtt_key_file,
+        dropped_topic=mqtt.mqtt_dropped_topic,
     )
     return MqttAdapter(
         client,
@@ -186,6 +187,9 @@ def build_mqtt_adapter(settings: CoreSettings, state: StateStore) -> SourceAdapt
             time_field=mqtt.mqtt_time_field,
             tables=mqtt.mqtt_tables if graph else None,
         ),
+        state,
+        client_id=mqtt.mqtt_client_id,
+        watch_drops=mqtt.mqtt_dropped_topic is not None,
     )
 
 

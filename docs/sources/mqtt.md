@@ -9,7 +9,7 @@ published, usually within a fraction of a second. New to MQTT? Start with
 | Kind | `event` with `SINK=arango`; `row` with `SINK=arango_graph` |
 | Delivery | push (broker subscription) |
 | Keys | `mqtt_{broker name}_{message key}`; you choose the [message key](#keys-and-duplicates) |
-| Cursor | none in Arango: the broker holds unsaved messages for the connector's client ID |
+| Cursor | the broker holds unsaved messages for the connector's client ID; `connector_state` holds only what is needed to report losses |
 | Access | subscribe only; the connector never publishes |
 
 ## Setup
@@ -23,7 +23,8 @@ published, usually within a fraction of a second. New to MQTT? Start with
    change: the broker holds messages under that name while the connector is away.
 4. **Ask how the broker is set up.** Its limit on held messages (`max_queued_messages` in
    Mosquitto, 1,000 by default) must cover your longest outage, and persistence should be on.
-   Messages beyond the limit are lost without any error.
+   Messages beyond the limit are lost. The connector [reports this](#lost-messages-are-reported)
+   if the broker lets it read its count of dropped messages.
 
 For a broker to try things on, run `make mqtt-up`.
 
@@ -47,6 +48,7 @@ For a broker to try things on, run `make mqtt-up`.
 | `MQTT_QOS` | `1` | integer ≥ 0, ≤ 1 | Delivery guarantee to ask for. `1`: messages are resent until saved. `0`: messages can be lost. QoS 2 is not offered, because it can lose a message if the connector crashes before saving it. |
 | `MQTT_SESSION_EXPIRY` | `24h` | duration | How long the broker holds messages while the connector is disconnected, e.g. `24h` or `7d`. MQTT 5 only; with 3.1.1 the broker decides. |
 | `MQTT_RECEIVE_MAXIMUM` | `100` | integer ≥ 1, ≤ 65535 | Unacknowledged messages the broker may send at once; the rest wait on the broker. MQTT 5 only. |
+| `MQTT_DROPPED_TOPIC` | `$SYS/broker/publish/messages/dropped` | text | Topic where the broker publishes how many messages it has dropped, so the connector can report them. The default is Mosquitto's. Leave empty to turn this off. |
 | `MQTT_KEY_TYPE` | `uuid7` | `datafield` \| `uuid7` \| `uuid4` \| `hash` \| `topic` | What a message's key is built from. `datafield`: the topic and `MQTT_KEY_FIELDS`, so a repeat overwrites. `uuid7` or `uuid4`: a new id each time. `hash`: the topic and body. `topic`: the topic, keeping only its latest message. |
 | `MQTT_KEY_FIELDS` | `` | comma-separated | `datafield` only: JSON fields that identify a message, comma-separated, e.g. `device_id,ts`. Dots reach nested fields: `motor.id`. |
 | `MQTT_TIME_FIELD` | — | text | JSON field holding when the message was created: ISO 8601, or epoch seconds or milliseconds. Defaults to the time the message was received. |
@@ -107,6 +109,39 @@ finished graph.
   connector, as does another client using its ID. If Arango is unavailable, each write is
   tried three times, then the message goes to the
   [dead-letter file](../../README.md#dead-letter-file).
+
+### Lost messages are reported
+
+MQTT can lose messages before the connector ever sees them. They cannot go to the dead-letter
+file, but the connector logs how many there were, the cause and the fix:
+
+| Log event | Level | Cause | Fix |
+|---|---|---|---|
+| `mqtt_messages_dropped by=broker count=X` | WARNING | Queue overrun: messages arrive faster than a client can save them, so the broker's queue for it filled up | Run more connectors and [split the topics](#keeping-up-with-more-messages) between them. For short bursts, raise the broker's queue limit |
+| The same, with `while this connector was disconnected` | WARNING | More messages arrived in that time than the broker holds | Raise the broker's queue limit |
+| `mqtt_messages_dropped by=connector count=X` | ERROR | Queue overrun in the connector: QoS 0 messages arrive faster than it can save them | Split the topics, or use QoS 1 for both publishing and `MQTT_QOS` |
+| `mqtt_session_lost` | WARNING | The connector was away longer than `MQTT_SESSION_EXPIRY`, or the broker lost its data. The number of messages is unknown | Raise `MQTT_SESSION_EXPIRY`; turn on persistence in the broker |
+| `mqtt_drop_reports_unavailable` | WARNING | The broker does not share its count, so its drops **cannot** be reported | Let the account read `MQTT_DROPPED_TOPIC`, or set it to your broker's topic |
+
+To be told, have your log monitoring alert on these names. Some things to know:
+
+- The broker counts drops for **all** its clients together, so `by=broker` can be about another
+  client. A message for two clients can count twice.
+- The count comes from `MQTT_DROPPED_TOPIC`. The default is Mosquitto's. For another broker, set
+  the topic where it publishes a running total, or leave it empty. The account must be allowed to
+  read it.
+- After a broker restart the count starts again, so drops just before the restart can be missed.
+- If a broker crashes, the messages it held are lost and nothing counts them.
+
+`MQTT_QOS=1` prevents losses in a crash or an outage only up to the broker's limit. QoS 2 has
+the same limit.
+
+### Keeping up with more messages
+
+One connector saves one message at a time. To save more, run several, each with its own
+`MQTT_CLIENT_ID` and **different** topics, for example `MQTT_TOPICS=acme/#` for one and
+`MQTT_TOPICS=globex/#` for the other. Connectors with the same topics do not share the work:
+each gets every message.
 
 ### Keys and duplicates
 
@@ -196,14 +231,12 @@ they differ. `dev/test_msg.sh --help` lists the options.
 | `another client connected as ...` | Two connectors share a client ID | Give each its own `MQTT_CLIENT_ID` |
 | `mqtt_disconnected` every few seconds | The same, on MQTT 3.1.1, which gives no reason | As above |
 | Connected, but nothing arrives | The topics do not match, or the broker's rules hide them | Watch with `mosquitto_sub -v -t '#'` using the same login |
-| Messages missing after an outage | The broker's limit or `MQTT_SESSION_EXPIRY` was reached | Raise them |
-| Messages missing at busy times; Mosquitto logs `Outgoing messages are being dropped` | They arrive faster than the connector can store them | Raise the broker's limit for short bursts; for a steady load, split the topics between connectors |
 | `mqtt_key_fields_missing` | A message lacks a field in `MQTT_KEY_FIELDS`; it was stored under a `uuid7` key | Fix the publisher or the setting |
 | `mqtt_time_field_unusable` | `MQTT_TIME_FIELD` is missing, or not a time; the time of arrival was used | As above |
 | `mqtt_message_skipped reason=topic_not_configured` | A subscription from an earlier `MQTT_TOPICS` | Use a new `MQTT_CLIENT_ID` |
 | `mqtt_message_skipped reason=no_table_matches` | No table in `MQTT_TABLES` has all its key columns in the message | Check the key columns and topic names |
 | `envelope_write_failed ... column '…' is not in the row` | The graph mapping names a field the message lacks | Send `null`, or give those messages their own table |
-| `mqtt_messages_dropped` | QoS 0 messages arrive faster than Arango can store them | Use `MQTT_QOS=1` |
+| `mqtt_messages_dropped`, `mqtt_session_lost`, `mqtt_drop_reports_unavailable` | Messages were lost, or could be without a report | See [Lost messages are reported](#lost-messages-are-reported) |
 
 ## Not supported yet
 

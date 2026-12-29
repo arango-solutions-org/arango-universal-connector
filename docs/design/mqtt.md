@@ -81,9 +81,10 @@ In tests with our broker, messages published while the client was away arrived i
 when it came back, even after the broker itself restarted.
 
 **There is a limit.** The broker holds only so many messages per client; Mosquitto's
-default is 1,000. We published 1,200 while disconnected, 1,000 arrived, and nothing
-reported an error. Whoever runs the broker should size this limit for the longest outage
-they want to survive.
+default is 1,000. We published 1,200 while disconnected, and 1,000 arrived. The broker sends
+no error, so the connector watches the broker's own count of dropped messages and
+[logs a warning](../sources/mqtt.md#lost-messages-are-reported) when it rises. Whoever runs
+the broker should size this limit for the longest outage they want to survive.
 
 ### Confirming only after saving
 
@@ -138,6 +139,7 @@ The older MQTT 3.1.1 has no such option, so there they arrive again on every con
 |---|---|---|
 | `MQTT_QOS` | `1` | The highest delivery guarantee to ask for: `0` or `1`, as defined [above](#mqtt-terms). A message published at a lower level keeps that lower level; one published at 2 arrives at 1. See [why not 2](#why-qos-2-is-not-offered) |
 | `MQTT_SESSION_EXPIRY` | `24h` | How long the broker holds messages while the Arango MQTT connector is disconnected. MQTT 5 only; with 3.1.1 the broker decides |
+| `MQTT_DROPPED_TOPIC` | Mosquitto's | Where the broker publishes how many messages it has dropped, so the connector can report them |
 | `MQTT_RECEIVE_MAXIMUM` | `100` | How many unacknowledged messages the broker may send at once. The rest wait on the broker and follow as earlier ones are saved. They are lost only if the broker's own limit is reached. Messages are still saved one at a time, in order. MQTT 5 only |
 
 ### Storage
@@ -445,11 +447,12 @@ would disconnect it.
 - **Graphs grow forever.** `RETENTION_DAYS` does not apply to graphs. That suits customer
   records but not sensor readings, so collections such as `Reading` probably need their own
   time limit.
-- **Silent loss in a long outage,** once the broker's holding limit is reached. At 50
+- **Loss in a long outage,** once the broker's holding limit is reached. At 50
   messages per second, Mosquitto's default of 1,000 lasts 20 seconds.
-- **Silent loss when messages arrive too fast.** The same limit applies while the connector is
+- **Loss when messages arrive too fast.** The same limit applies while the connector is
   running but falling behind. In the test above, at 750 messages per second the graph's
-  backlog reached the limit and the broker dropped the rest, noting it only in its own log.
+  backlog reached the limit and the broker dropped the rest. The connector cannot prevent
+  either kind of loss, but it [reports them](../sources/mqtt.md#lost-messages-are-reported).
 - **Loss if the broker crashes.** Mosquitto holds waiting messages in memory. With its
   `persistence` setting on, it also saves them to disk, but by default only every 30
   minutes and on a clean shutdown. A crash or power cut loses any undelivered messages

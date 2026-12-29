@@ -8,6 +8,7 @@ from arango_connector.sources.databricks.config import parse_table_spec
 from arango_connector.sources.mqtt.client import (
     MqttError,
     MqttMessage,
+    OnBrokerDrops,
     OnConnected,
     OnFailure,
     OnMessage,
@@ -41,8 +42,13 @@ class FakeMqttClient:
         self.stops = 0
 
     def start(
-        self, on_message: OnMessage, on_connected: OnConnected, on_failure: OnFailure
+        self,
+        on_message: OnMessage,
+        on_connected: OnConnected,
+        on_failure: OnFailure,
+        on_broker_drops: OnBrokerDrops,
     ) -> None:
+        self.on_broker_drops = on_broker_drops
         self.on_message, self.on_connected, self.on_failure = on_message, on_connected, on_failure
         self.started = True
 

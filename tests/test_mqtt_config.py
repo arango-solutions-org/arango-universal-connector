@@ -33,6 +33,8 @@ def test_defaults() -> None:
     assert (s.mqtt_port, s.mqtt_client_id, s.mqtt_qos) == (1883, "Arango-MQTT-Connector", 1)
     assert (s.mqtt_key_type, s.mqtt_session_expiry) == ("uuid7", timedelta(hours=24))
     assert s.broker_name == "broker"
+    assert s.mqtt_dropped_topic == "$SYS/broker/publish/messages/dropped"
+    assert load(mqtt_dropped_topic="").mqtt_dropped_topic is None
 
 
 def test_reads_environment(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -217,6 +217,28 @@ class Results:
         return counts
 
 
+class BrokerDrops:
+    """The broker's own count of messages it dropped, from when this was created."""
+
+    def __init__(self, host: str) -> None:
+        self.first: int | None = None
+        self.last = 0
+        self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+        self.client.on_message = self._on_message
+        self.client.connect(host)
+        self.client.subscribe("$SYS/broker/publish/messages/dropped")
+        self.client.loop_start()
+
+    def _on_message(self, _client: Any, _userdata: Any, message: mqtt.MQTTMessage) -> None:
+        self.last = int(message.payload)
+        if self.first is None:
+            self.first = self.last
+
+    @property
+    def count(self) -> int:
+        return self.last - (self.first or 0)
+
+
 class Publisher(threading.Thread):
     """Sends the planned messages at a steady rate, with QoS 1."""
 
@@ -339,6 +361,7 @@ def main() -> int:
     print(f"{run}: {total} messages at {args.rate:g}/s, split between both sinks (seed {seed})")
     print("95% normal, 4% edge cases, 1% errors\n")
     print(HEAD)
+    drops = BrokerDrops("mqtt")
     publisher = Publisher(plan, args.rate, "mqtt")
     start = last_time = last_change = time.monotonic()
     last_done = seen = 0
@@ -371,14 +394,17 @@ def main() -> int:
         f"{(counts['documents'] + counts['graph']).processed / elapsed:.1f}"
     )
     ok = report(plan, counts, shape, timing)
+    print(f"Dropped by the broker: {drops.count}")
     if ok:
         print("\nPASS: every message ended up as expected")
         return 0
     print("\nFAIL: see (want ...) above")
-    if (counts["documents"] + counts["graph"]).processed < total:
+    if drops.count:
         print(
-            "Messages are missing. If --rate is more than the connectors can store, the broker\n"
-            "drops what does not fit its queue (1,000 per connector). Try a lower rate."
+            f"{drops.count} messages dropped because of a queue overrun: --rate is more than a\n"
+            "connector can save, so the broker's queue for it (1,000 messages) filled up.\n"
+            "Here, use a lower --rate. In production, run more connectors and split the topics\n"
+            "between them. What the connectors reported: dev/test_msg.sh logs"
         )
     return 1
 

@@ -63,13 +63,19 @@ OnMessage = Callable[[MqttMessage], None]
 # (connection number, whether the broker kept our session)
 OnConnected = Callable[[int, bool], None]
 OnFailure = Callable[[MqttError], None]
+# The broker's running total of dropped messages, or ``None`` if it will not tell us.
+OnBrokerDrops = Callable[[int | None], None]
 
 
 class MqttClient(Protocol):
     """A subscription to a broker. Callbacks run on the client's own thread."""
 
     def start(
-        self, on_message: OnMessage, on_connected: OnConnected, on_failure: OnFailure
+        self,
+        on_message: OnMessage,
+        on_connected: OnConnected,
+        on_failure: OnFailure,
+        on_broker_drops: OnBrokerDrops,
     ) -> None:
         """Connect in the background, and keep reconnecting until :meth:`stop`."""
 
@@ -100,6 +106,7 @@ class PahoMqttClient:
         ca_file: Path | None = None,
         cert_file: Path | None = None,
         key_file: Path | None = None,
+        dropped_topic: str | None = None,
         reconnect_min_seconds: int = 1,
     ) -> None:
         self._host = host
@@ -114,6 +121,10 @@ class PahoMqttClient:
         self._on_message: OnMessage | None = None
         self._on_connected: OnConnected | None = None
         self._on_failure: OnFailure | None = None
+        self._on_broker_drops: OnBrokerDrops | None = None
+        self._dropped_topic = dropped_topic
+        self._dropped_mid: int | None = None  # its subscription, until the broker answers
+        self._dropped_seen = False
 
         self._client = mqtt.Client(
             CallbackAPIVersion.VERSION2,
@@ -144,11 +155,16 @@ class PahoMqttClient:
         self._client.on_message = self._handle_message
 
     def start(
-        self, on_message: OnMessage, on_connected: OnConnected, on_failure: OnFailure
+        self,
+        on_message: OnMessage,
+        on_connected: OnConnected,
+        on_failure: OnFailure,
+        on_broker_drops: OnBrokerDrops,
     ) -> None:
         self._on_message = on_message
         self._on_connected = on_connected
         self._on_failure = on_failure
+        self._on_broker_drops = on_broker_drops
         self._client.connect_async(
             self._host,
             self._port,
@@ -169,6 +185,17 @@ class PahoMqttClient:
         self._client.loop_stop()
 
     # -- paho callbacks (network thread) -------------------------------------
+
+    def _watch_drops(self) -> None:
+        """Ask for the broker's count of dropped messages. Never worth failing for."""
+        if self._dropped_topic is not None:
+            # The count is retained, so this also brings the current value.
+            _, self._dropped_mid = self._client.subscribe(self._dropped_topic, 0)
+
+    def _no_drop_count(self) -> None:
+        self._dropped_topic = None
+        if self._on_broker_drops is not None:
+            self._on_broker_drops(None)
 
     def _fail(self, message: str) -> None:
         self._stopping = True
@@ -225,6 +252,11 @@ class PahoMqttClient:
     ) -> None:
         if self._stopping:
             return
+        if self._dropped_mid is not None:
+            # Some brokers hang up on clients that ask for a topic they may not read.
+            self._dropped_mid = None
+            if not self._dropped_seen:
+                self._no_drop_count()
         if flags.is_disconnect_packet_from_server and reason.value == _SESSION_TAKEN_OVER:
             self._fail(
                 f"another client connected as {self._client_id!r}; give each connector its own "
@@ -234,8 +266,13 @@ class PahoMqttClient:
         logger.warning("mqtt_disconnected reason=%s reconnecting=true", reason)
 
     def _handle_subscribe(
-        self, _client: mqtt.Client, _userdata: Any, _mid: int, reasons: Any, _properties: Any
+        self, _client: mqtt.Client, _userdata: Any, mid: int, reasons: Any, _properties: Any
     ) -> None:
+        if mid == self._dropped_mid:
+            self._dropped_mid = None
+            if any(reason.is_failure for reason in reasons):
+                self._no_drop_count()
+            return
         refused = [
             f"{topic} ({reason})"
             for topic, reason in zip(self._topics, reasons, strict=False)
@@ -248,6 +285,7 @@ class PahoMqttClient:
         else:
             self._ready = True
             logger.info("mqtt_subscribed topics=%s", ",".join(str(t) for t in self._topics))
+            self._watch_drops()
 
     def _handle_message(
         self, client: mqtt.Client, _userdata: Any, message: mqtt.MQTTMessage
@@ -258,6 +296,12 @@ class PahoMqttClient:
             logger.warning("mqtt_message_skipped reason=topic_not_utf8")
             client.ack(message.mid, message.qos)
             return
+        if topic == self._dropped_topic:
+            if self._on_broker_drops is not None and message.payload.strip().isdigit():
+                self._dropped_seen = True
+                self._on_broker_drops(int(message.payload))
+            if all(t.match(topic) is None for t in self._topics):
+                return
         properties = message.properties
         if self._on_message is not None:
             self._on_message(
