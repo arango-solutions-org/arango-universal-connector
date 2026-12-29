@@ -17,6 +17,7 @@ dependencies = [
     "deltalake>=1.7",
     "pyarrow>=18",
     "pyyaml>=6.0",
+    "paho-mqtt>=2.1",
 ]
 
 [project.optional-dependencies]

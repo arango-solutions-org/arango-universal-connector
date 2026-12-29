@@ -5,7 +5,8 @@ following a declarative mapping file. It is the counterpart of the default
 `SINK=arango`, which stores every envelope as one document in `ARANGO_COLLECTION`.
 
 Today it maps `row` envelopes, which the [Databricks source](sources/databricks.md)
-produces. It writes only the graph: envelopes are not stored as well. The source tables
+produces, and the [MQTT source](sources/mqtt.md), which presents each message as rows. It
+writes only the graph: envelopes are not stored as well. The source tables
 are the replay log; clearing a table's cursor re-snapshots it into the graph.
 
 ```
@@ -29,7 +30,8 @@ not apply: graph documents never expire. Run with `RETENTION_DAYS=0`.
 
 A YAML file. The sample for the Databricks quick start is
 [`examples/graph/retail.yaml`](../examples/graph/retail.yaml); a real deployment
-supplies its own.
+supplies its own. [`examples/graph/fleet.yaml`](../examples/graph/fleet.yaml) is one for MQTT
+messages.
 
 ```yaml
 version: 1

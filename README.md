@@ -2,8 +2,9 @@
 
 A Python service that streams messages from Slack channels (in real time, over Socket
 Mode), emails from Gmail mailboxes, issues and comments from Jira Cloud projects and
-rows of Delta tables (all polled incrementally) into Arango as JSON documents, or, for
-table rows, as the vertices and edges of a named graph.
+rows of Delta tables (all polled incrementally), and messages from an MQTT broker (in real
+time), into Arango as JSON documents, or, for table rows and MQTT messages, as the vertices
+and edges of a named graph.
 
 This is the MVP of a **universal connector**: sources (Slack, Gmail and Jira today; Teams,
 SharePoint, … later) are normalized into a source-agnostic [`Envelope`](#document-shape)
@@ -23,7 +24,8 @@ It runs two ways, sharing the same source code and document shape:
 Slack (Socket Mode) ──► SlackSocketModeAdapter ──► normalize() ──┐
 Gmail (history API) ──► GmailPollingAdapter ────► normalize() ──┼─► Envelope ──► Pipeline ──► ArangoSink ──► connector/<collection>
 Jira (JQL search) ────► JiraPollingAdapter ─────► normalize() ──┤                  │  (stamps expires_at)
-Delta tables (CDF) ───► DatabricksPollingAdapter ► normalize() ──┘                  ├─ on final failure ──► dead_letter.jsonl
+Delta tables (CDF) ───► DatabricksPollingAdapter ► normalize() ──┤                  ├─ on final failure ──► dead_letter.jsonl
+MQTT broker (topics) ─► MqttAdapter ────────────► normalize() ──┘                  │
         ▲ cursor per mailbox / project / table in connector_state                   └─► ArangoGraphSink ──► vertices + edges, named graph
 ```
 
@@ -39,6 +41,7 @@ privacy notes and troubleshooting.
 | Gmail | `gmail` | `email`, `attachment` | poll (Gmail history API) | `export`, `get_thread`, `search` | Email from selected mailboxes and labels, incrementally, with optional attachments and text extraction. | [Gmail docs](docs/sources/gmail.md) |
 | Jira | `jira` | `issue`, `comment` | poll (incremental JQL) | `export`, `get_issue`, `search` | Issues and comments from selected Jira Cloud projects, incrementally. | [Jira docs](docs/sources/jira.md) |
 | Databricks | `databricks` | `row` | poll (Delta change data feed) | — | Rows of selected Delta tables: a snapshot, then their change data feed. Reads a Databricks SQL warehouse or local Delta Lake tables. | [Databricks docs](docs/sources/databricks.md) |
+| MQTT | `mqtt` | `event`, `row` | push (broker subscription) | — | Messages from selected topics on an MQTT broker, in real time, as documents or, through a mapping file, as a graph. | [MQTT docs](docs/sources/mqtt.md) |
 <!-- END GENERATED: catalogue -->
 
 ## What it does
@@ -74,6 +77,7 @@ run it outside Docker.
    docker compose --profile slack up --build    # the Slack connector service
    docker compose --profile gmail up --build    # the Gmail connector service
    docker compose --profile jira up --build     # the Jira connector service
+   docker compose --profile mqtt up --build     # the MQTT connector service
    ```
 
    Profiles combine, e.g. `--profile slack --profile jira`. Each service sets its own
@@ -113,6 +117,7 @@ All settings come from environment variables or `.env`.
 - `GMAIL_*`: required only when `SOURCE=gmail`. See [Gmail configuration](docs/sources/gmail.md#configuration).
 - `JIRA_*`: required only when `SOURCE=jira`. See [Jira configuration](docs/sources/jira.md#configuration).
 - `DATABRICKS_*`: required only when `SOURCE=databricks`. See [Databricks configuration](docs/sources/databricks.md#configuration).
+- `MQTT_*`: required only when `SOURCE=mqtt`. See [MQTT configuration](docs/sources/mqtt.md#configuration).
 <!-- END GENERATED: source-settings -->
 
 Each source loads its own settings class, so a deployment only needs the variables of
@@ -235,6 +240,7 @@ page shows a full example and its payload fields.
   | [gmail](docs/sources/gmail.md#document-shape) | mailbox domain | mailbox key | `[]` |
   | [jira](docs/sources/jira.md#document-shape) | site host | project id | `[]` (issue), `[issue id]` (comment) |
   | [databricks](docs/sources/databricks.md#document-shape) | workspace | catalog | `[schema, table]` |
+  | [mqtt](docs/sources/mqtt.md#document-shape) | broker name | first topic level | the other levels |
 
 - `updated_at` is when the content last changed in the source (a Slack edit, a Gmail
   label change, a Jira issue's or comment's `updated`), or `null`.
@@ -248,7 +254,8 @@ page shows a full example and its payload fields.
 | `attachment` | `AttachmentPayload`: filename, type, size, optional file and extracted text | Gmail (`GMAIL_ATTACHMENTS`) |
 | `issue` | `IssuePayload`: key, summary, description, status, type, people, labels, parent | Jira |
 | `comment` | `CommentPayload`: author, text, parent item, visibility | Jira |
-| `row` | `RowPayload`: table, primary key, columns (JSON-safe) | Databricks |
+| `row` | `RowPayload`: table, primary key, columns (JSON-safe) | Databricks, MQTT (`SINK=arango_graph`) |
+| `event` | `EventPayload`: topic, body as JSON, text or base64 | MQTT |
 
 Persistent indexes are created on `[scope.container_id, created_at]`,
 `[source, scope.tenant_id, scope.container_id]` and `[kind]`.
@@ -282,6 +289,8 @@ make check              # lint, format check, mypy, unit tests (no Arango needed
 make test-integration   # starts a disposable Arango on :18529, then runs integration tests
 make test-db-down       # remove that database when you're done
 make docs-gen           # regenerate config tables / source catalogue after changing settings
+make mqtt-test-integration  # the MQTT tests, against a real broker and Arango
+make mqtt-test          # send a mix of MQTT messages through both sinks and report
 ```
 
 CI (`.github/workflows/ci.yml`) runs `make check` and the integration tests (against an
@@ -329,7 +338,8 @@ packages/
 │       ├── slack/         # config.py (SlackSettings), normalize.py
 │       ├── gmail/         # config.py, auth.py (+ OAuth helper), client.py, normalize.py
 │       ├── jira/          # config.py, client.py, adf.py, normalize.py
-│       └── databricks/    # config.py, client.py (protocol), local_delta.py, normalize.py
+│       ├── databricks/    # config.py, client.py (protocol), local_delta.py, normalize.py
+│       └── mqtt/          # config.py, topics.py, client.py, payload.py, normalize.py
 ├── standalone/src/arango_connector_standalone/   arango-connector: the continuous service
     ├── main.py            # entrypoint: config → registry → pipeline, signal handling
     ├── config.py          # CoreSettings: ArangoDB, retention, dead-letter, logging
@@ -343,7 +353,7 @@ packages/
     └── sources/
         ├── base.py        # SourceAdapter ABC
         ├── polling.py     # PollingSourceAdapter: interval loop, backoff, clean stop
-        └── slack/ gmail/ jira/ databricks/   # adapter.py: Socket Mode listener / pollers
+        └── slack/ gmail/ jira/ databricks/ mqtt/   # adapter.py: listeners / pollers
 └── links/src/arango_connector_links/         arango-connector-links: ArangoDB Platform Links
     ├── main.py            # entrypoint: arango-connector-link <name>
     ├── link.py            # Link base: input models, schemas, JobContext, JobError
@@ -355,7 +365,10 @@ charts/arango-connector-link/   # Helm chart: one link per release
 tools/doctools.py          # docs generation and checks, for every package
 dev/platform.sh            # local ArangoDB Platform for testing Links
 dev/delta_seed.py          # sample Delta tables for the Databricks source (make delta-seed)
+dev/mqtt/                  # MQTT test broker and load-test stack (make mqtt-up)
+dev/test_msg.sh            # sends test messages through both sinks and reports (make mqtt-test)
 examples/graph/retail.yaml # sample graph mapping for those tables
+examples/graph/fleet.yaml  # sample graph mapping for MQTT messages
 ```
 
 ### Adding a new source or sink
@@ -398,7 +411,8 @@ the extension points, and the "Not supported yet" section of each source's page.
 - Deletes. An item deleted in its source stays in Arango until `RETENTION_DAYS`
   elapses. Handling them needs a delete operation on `Envelope` and `Sink`, which
   today only express "write this document".
-- Graph modeling beyond table rows: `SINK=arango_graph` maps `row` envelopes only
+- Graph modeling beyond table rows (and MQTT messages, which are turned into rows):
+  `SINK=arango_graph` maps `row` envelopes only
   (Slack, Gmail and Jira into a graph, and identity resolution, come later), and there
   is no ArangoSearch. See [the graph sink's limitations](docs/graph-sink.md#limitations).
 - Queues, batching, and a dead-letter collection.

@@ -57,4 +57,13 @@ SOURCE_INFO: dict[str, SourceInfo] = {
         settings="arango_connector.sources.databricks.config:DatabricksSettings",
         doc="databricks.md",
     ),
+    "mqtt": SourceInfo(
+        title="MQTT",
+        summary="Messages from selected topics on an MQTT broker, in real time, as documents "
+        "or, through a mapping file, as a graph.",
+        kinds=("event", "row"),
+        delivery="push (broker subscription)",
+        settings="arango_connector.sources.mqtt.config:MqttSettings",
+        doc="mqtt.md",
+    ),
 }
