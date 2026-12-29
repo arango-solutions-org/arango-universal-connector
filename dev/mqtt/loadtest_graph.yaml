@@ -1,0 +1,45 @@
+# Graph mapping for dev/test_msg.sh: the sample fleet (examples/graph/fleet.yaml), plus the
+# fields the test needs to recognise its own messages (run, msg_id, rev).
+version: 1
+graph: fleet_test
+
+vertices:
+  - collection: Depot
+    source: mqtt
+    table: test.mqtt.depots
+    attributes: {name: depot, run: run}
+  - collection: Truck
+    source: mqtt
+    table: test.mqtt.trucks
+    attributes: {name: truck, run: run}
+  - collection: Driver
+    source: mqtt
+    table: test.mqtt.drivers
+    attributes: {driver_id: driver_id}
+  - collection: Reading
+    source: mqtt
+    table: test.mqtt.readings
+    attributes: {run: run, msg_id: msg_id, rev: rev, speed: speed, driver_id: driver_id, at: created_at}
+
+edges:
+  - collection: BASED_AT
+    source: mqtt
+    table: test.mqtt.trucks
+    from: {collection: Truck, columns: [run, truck]}
+    to: {collection: Depot, columns: [run, depot]}
+  - collection: DRIVEN_BY
+    source: mqtt
+    table: test.mqtt.trucks
+    from: {collection: Truck, columns: [run, truck]}
+    to: {collection: Driver, columns: [driver_id]}
+  - collection: REPORTED
+    source: mqtt
+    table: test.mqtt.readings
+    from: {collection: Truck, columns: [run, truck]}
+    to: {collection: Reading, columns: [message_key]}
+  - collection: DRIVEN_BY_HISTORY
+    source: mqtt
+    table: test.mqtt.readings
+    from: {collection: Truck, columns: [run, truck]}
+    to: {collection: Driver, columns: [driver_id]}
+    attributes: {at: created_at}
