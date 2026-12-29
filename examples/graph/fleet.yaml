@@ -1,0 +1,50 @@
+# Graph mapping for a fictional delivery fleet, fed by the MQTT source. Explained step by
+# step in docs/design/mqtt.md; format: docs/graph-sink.md. The matching settings:
+#
+#   MQTT_TOPICS={company}/{depot}/{truck}/telemetry
+#   MQTT_TIME_FIELD=ts
+#   MQTT_TABLES=fleet.mqtt.depots:company+depot,fleet.mqtt.trucks:company+truck,fleet.mqtt.drivers:driver_id,fleet.mqtt.readings:message_key
+version: 1
+graph: fleet
+
+vertices:
+  - collection: Depot
+    source: mqtt
+    table: fleet.mqtt.depots
+    attributes: {name: depot}
+  - collection: Truck
+    source: mqtt
+    table: fleet.mqtt.trucks
+    attributes: {name: truck}
+  - collection: Driver
+    source: mqtt
+    table: fleet.mqtt.drivers
+    attributes: {driver_id: driver_id}
+  - collection: Reading
+    source: mqtt
+    table: fleet.mqtt.readings
+    attributes: {speed: speed, driver_id: driver_id, at: created_at}
+
+edges:
+  - collection: BASED_AT
+    source: mqtt
+    table: fleet.mqtt.trucks
+    from: {collection: Truck, columns: [company, truck]}
+    to: {collection: Depot, columns: [company, depot]}
+  - collection: DRIVEN_BY
+    source: mqtt
+    table: fleet.mqtt.trucks
+    from: {collection: Truck, columns: [company, truck]}
+    to: {collection: Driver, columns: [driver_id]}
+  - collection: REPORTED
+    source: mqtt
+    table: fleet.mqtt.readings
+    from: {collection: Truck, columns: [company, truck]}
+    to: {collection: Reading, columns: [message_key]}
+  # One per message, so you can look up who was driving at any time.
+  - collection: DRIVEN_BY_HISTORY
+    source: mqtt
+    table: fleet.mqtt.readings
+    from: {collection: Truck, columns: [company, truck]}
+    to: {collection: Driver, columns: [driver_id]}
+    attributes: {at: created_at}

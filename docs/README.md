@@ -13,6 +13,7 @@ configuration, how sync works, its document shape, privacy and troubleshooting.
 | Gmail | `gmail` | `email`, `attachment` | poll (Gmail history API) | `export`, `get_thread`, `search` | Email from selected mailboxes and labels, incrementally, with optional attachments and text extraction. | [Gmail docs](sources/gmail.md) |
 | Jira | `jira` | `issue`, `comment` | poll (incremental JQL) | `export`, `get_issue`, `search` | Issues and comments from selected Jira Cloud projects, incrementally. | [Jira docs](sources/jira.md) |
 | Databricks | `databricks` | `row` | poll (Delta change data feed) | — | Rows of selected Delta tables: a snapshot, then their change data feed. Reads a Databricks SQL warehouse or local Delta Lake tables. | [Databricks docs](sources/databricks.md) |
+| MQTT | `mqtt` | `event`, `row` | push (broker subscription) | — | Messages from selected topics on an MQTT broker, in real time, as documents or, through a mapping file, as a graph. | [MQTT docs](sources/mqtt.md) |
 <!-- END GENERATED: catalogue -->
 
 ## Graph sink
@@ -32,6 +33,9 @@ them; each source page has its link's operations. The design is in
 Follow "Adding a new source or sink" in the [main README](../README.md#adding-a-new-source-or-sink),
 copy [sources/_template.md](sources/_template.md) to `sources/<name>.md`, fill in every
 section, and add a row to the table above and to the sources table in the main README.
+
+The design of the MQTT source, with an introduction to MQTT, is in
+[design/mqtt.md](design/mqtt.md).
 
 ## How these docs are built
 

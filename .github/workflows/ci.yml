@@ -75,3 +75,17 @@ jobs:
           enable-cache: true
       - run: uv sync --frozen
       - run: uv run pytest -m integration
+
+  mqtt:
+    name: MQTT end to end (containers)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: make mqtt-test-integration
+      - run: make mqtt-test ARGS="--rate 20 --duration 30"
+      - if: failure()
+        run: dev/test_msg.sh logs

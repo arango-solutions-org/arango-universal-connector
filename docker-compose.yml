@@ -89,6 +89,27 @@ services:
       - ${DATABRICKS_HOST_DELTA_ROOT:-./dev/delta}:/delta:ro
       - ${HOST_GRAPH_MAPPING_FILE:-./examples/graph/retail.yaml}:/config/graph.yaml:ro
 
+  # MQTT messages as documents, or with MQTT_SINK=arango_graph as a graph (then also set
+  # MQTT_RETENTION_DAYS=0). MQTT_HOST in .env must be an address containers can reach, so
+  # not localhost. Start it with: docker compose --profile mqtt up -d
+  connector-mqtt:
+    <<: *connector
+    profiles: ["mqtt"]
+    environment:
+      SOURCE: mqtt
+      SINK: ${MQTT_SINK:-arango}
+      ARANGO_HOSTS: http://arangodb:8529
+      ARANGO_COLLECTION: ${MQTT_ARANGO_COLLECTION:-mqtt}
+      RETENTION_DAYS: ${MQTT_RETENTION_DAYS:-30}
+      DEAD_LETTER_PATH: /data/mqtt_dead_letter.jsonl
+      # Paths inside the container, mounted read-only from the host paths below.
+      GRAPH_MAPPING_FILE: /config/graph.yaml
+    volumes: # replaces the shared list, so it repeats /data
+      - connector_data:/data
+      - ${MQTT_HOST_GRAPH_MAPPING_FILE:-./examples/graph/fleet.yaml}:/config/graph.yaml:ro
+      # Certificates, if MQTT_TLS needs them: MQTT_CA_FILE=/secrets/mqtt/ca.crt
+      - ./secrets/mqtt:/secrets/mqtt:ro
+
 volumes:
   arangodb_data:
   arangodb_apps:

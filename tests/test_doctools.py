@@ -161,6 +161,7 @@ def test_wiki_build(tmp_path: Path) -> None:
             "Gmail-source.md",
             "Jira-source.md",
             "Databricks-source.md",
+            "MQTT-source.md",
             "Graph-sink.md",
             "Source-page-template.md",
             "Links.md",

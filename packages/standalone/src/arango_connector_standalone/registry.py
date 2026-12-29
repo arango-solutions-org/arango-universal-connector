@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from arango_connector.config import load_settings
+from arango_connector.config import ConfigError, load_settings
 from arango_connector_standalone.config import CoreSettings
 from arango_connector_standalone.sinks.base import Sink
 from arango_connector_standalone.sources.base import SourceAdapter
@@ -147,6 +147,52 @@ def build_databricks_adapter(settings: CoreSettings, state: StateStore) -> Sourc
     )
 
 
+def build_mqtt_adapter(settings: CoreSettings, state: StateStore) -> SourceAdapter:
+    """Build the MQTT adapter. ``state`` holds what it needs to report lost messages."""
+    from arango_connector.sources.mqtt.client import PahoMqttClient
+    from arango_connector.sources.mqtt.config import MqttSettings
+    from arango_connector.sources.mqtt.normalize import NormalizeOptions
+    from arango_connector_standalone.sources.mqtt.adapter import MqttAdapter
+
+    mqtt = load_settings(MqttSettings)
+    graph = settings.sink == "arango_graph"
+    if graph and not mqtt.mqtt_tables:
+        raise ConfigError(
+            "Invalid configuration:\n  - MQTT_TABLES is required when SINK=arango_graph"
+        )
+    client = PahoMqttClient(
+        mqtt.mqtt_host,
+        mqtt.mqtt_port,
+        mqtt.mqtt_client_id,
+        mqtt.mqtt_topics,
+        protocol=mqtt.mqtt_protocol,
+        qos=mqtt.mqtt_qos,
+        session_expiry_seconds=int(mqtt.mqtt_session_expiry.total_seconds()),
+        receive_maximum=mqtt.mqtt_receive_maximum,
+        username=mqtt.mqtt_username,
+        password=mqtt.mqtt_password.get_secret_value() if mqtt.mqtt_password else None,
+        tls=mqtt.mqtt_tls,
+        ca_file=mqtt.mqtt_ca_file,
+        cert_file=mqtt.mqtt_cert_file,
+        key_file=mqtt.mqtt_key_file,
+        dropped_topic=mqtt.mqtt_dropped_topic,
+    )
+    return MqttAdapter(
+        client,
+        NormalizeOptions(
+            broker=mqtt.broker_name,
+            topics=mqtt.mqtt_topics,
+            key_type=mqtt.mqtt_key_type,
+            key_fields=mqtt.mqtt_key_fields,
+            time_field=mqtt.mqtt_time_field,
+            tables=mqtt.mqtt_tables if graph else None,
+        ),
+        state,
+        client_id=mqtt.mqtt_client_id,
+        watch_drops=mqtt.mqtt_dropped_topic is not None,
+    )
+
+
 def build_arango_sink(settings: CoreSettings) -> Sink:
     """Build the ArangoDB sink from settings."""
     from arango_connector_standalone.sinks.arango import ArangoSink
@@ -195,6 +241,7 @@ SOURCES: dict[str, SourceFactory] = {
     "gmail": build_gmail_adapter,
     "jira": build_jira_adapter,
     "databricks": build_databricks_adapter,
+    "mqtt": build_mqtt_adapter,
 }
 
 SINKS: dict[str, SinkFactory] = {

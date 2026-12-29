@@ -1,0 +1,12 @@
+# The development MQTT broker. Kept out of the main docker-compose.yml so it needs no .env.
+# Start it with `make mqtt-up`.
+name: arango-connector-mqtt
+
+services:
+  mqtt:
+    build: .
+    image: arango-connector-mqtt:dev
+    container_name: arango-connector-mqtt
+    ports: # localhost only: the broker accepts anonymous clients
+      - "127.0.0.1:${MQTT_PORT:-1883}:1883"
+      - "127.0.0.1:${MQTT_TLS_PORT:-8883}:8883"

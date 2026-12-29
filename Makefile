@@ -20,7 +20,7 @@ TEST_DB_URL := http://localhost:$(TEST_DB_PORT)
 TEST_DB_ENV := ARANGO_HOSTS=$(TEST_DB_URL) ARANGO_PASSWORD=$(TEST_DB_PASSWORD) ARANGO_USERNAME=root
 
 .PHONY: help install lint format format-check typecheck test test-integration test-all check \
-	test-db-up test-db-down run build up down logs reconcile-expiry gmail-auth clean \
+	test-db-up test-db-down mqtt-up mqtt-down mqtt-test-integration mqtt-test run build up down logs reconcile-expiry gmail-auth clean \
 	docs-gen docs-check wiki-build delta-seed delta-mutate protos link-image link-e2e platform-up platform-down platform-status platform-forward \
 	platform-load protos-check helm-lint shellcheck
 
@@ -112,6 +112,22 @@ test-db-up: _require-container ## Start the disposable test ArangoDB and wait un
 test-db-down: _require-container ## Stop and remove the disposable test ArangoDB
 	-$(CONTAINER) rm -f $(TEST_DB_NAME)
 
+# -- development MQTT broker ----------------------------------------------
+
+mqtt-up: _require-container ## Build and start the development MQTT broker (MQTT_PORT=1883)
+	$(COMPOSE) -f dev/mqtt/compose.yaml up --build --wait -d
+
+mqtt-down: _require-container ## Stop the development MQTT broker
+	$(COMPOSE) -f dev/mqtt/compose.yaml stop
+
+mqtt-test-integration: test-db-up mqtt-up ## Run the MQTT tests against a real broker and ArangoDB
+	$(TEST_DB_ENV) MQTT_TEST_BROKER=localhost:$(or $(MQTT_PORT),1883) \
+		MQTT_TEST_TLS_PORT=$(or $(MQTT_TLS_PORT),8883) MQTT_TEST_CONTAINER=arango-connector-mqtt \
+		CONTAINER=$(CONTAINER) uv run pytest -m integration tests/test_mqtt_e2e.py $(ARGS)
+
+mqtt-test: _require-container ## Send test messages through both sinks and report (ARGS="--rate 5")
+	dev/test_msg.sh $(ARGS)
+
 # -- local ArangoDB Platform (for Links) -----------------------------------
 # kind + Podman cluster with the Enterprise operator, ArangoDB and platform storage.
 # Needs ARANGO_LICENSE_KEY; see dev/platform.sh.
@@ -143,7 +159,7 @@ up: _require-container ## Start ArangoDB and the Slack connector with Compose
 	$(COMPOSE) --profile slack up --build -d
 
 down: _require-container ## Stop the Compose stack, every source (keeps data volumes)
-	$(COMPOSE) --profile slack --profile gmail --profile jira --profile databricks down
+	$(COMPOSE) --profile slack --profile gmail --profile jira --profile databricks --profile mqtt down
 
 logs: _require-container ## Follow the connector's Compose logs
 	$(COMPOSE) logs -f connector

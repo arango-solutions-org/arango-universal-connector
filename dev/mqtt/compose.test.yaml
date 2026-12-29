@@ -1,0 +1,91 @@
+# The whole MQTT pipeline in containers, for dev/test_msg.sh: a broker, ArangoDB, one
+# connector per sink, and the load test itself. Separate from the main docker-compose.yml
+# and from dev/mqtt/compose.yaml: its own project, network, volumes and ports.
+name: arango-connector-mqtt-test
+
+x-connector: &connector
+  image: arango-connector:mqtt-test
+  depends_on:
+    mqtt:
+      condition: service_healthy
+    arangodb:
+      condition: service_healthy
+
+x-environment: &environment
+  SOURCE: mqtt
+  ARANGO_HOSTS: http://arangodb:8529
+  ARANGO_PASSWORD: test-password
+  ARANGO_DB: mqtt_test
+  MQTT_HOST: mqtt
+  MQTT_BROKER_NAME: test-broker
+  MQTT_TIME_FIELD: ts
+  # The test numbers its messages, so sending one again overwrites it.
+  MQTT_KEY_TYPE: datafield
+  MQTT_KEY_FIELDS: msg_id
+
+services:
+  mqtt:
+    build: .
+    image: arango-connector-mqtt:dev
+
+  arangodb:
+    image: arangodb:3.12
+    environment:
+      ARANGO_ROOT_PASSWORD: test-password
+    ports: # to look at the results: http://localhost:18530, root / test-password
+      - "127.0.0.1:${MQTT_TEST_ARANGO_PORT:-18530}:8529"
+    volumes:
+      - arangodb_data:/var/lib/arangodb3
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8529/_admin/server/availability || exit 1"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  # SINK=arango: one document per message in the collection "mqtt".
+  connector-documents:
+    <<: *connector
+    build:
+      context: ../..
+      dockerfile: packages/standalone/Dockerfile
+    environment:
+      <<: *environment
+      SINK: arango
+      ARANGO_COLLECTION: mqtt
+      MQTT_CLIENT_ID: test-documents
+      MQTT_TOPICS: documents/#
+    volumes:
+      - documents_data:/data
+
+  # SINK=arango_graph: the named graph "fleet_test".
+  connector-graph:
+    <<: *connector
+    environment:
+      <<: *environment
+      SINK: arango_graph
+      RETENTION_DAYS: 0
+      GRAPH_MAPPING_FILE: /config/graph.yaml
+      MQTT_CLIENT_ID: test-graph
+      MQTT_TOPICS: graph/{run}/{depot}/{truck}/telemetry
+      MQTT_TABLES: test.mqtt.depots:run+depot,test.mqtt.trucks:run+truck,test.mqtt.drivers:driver_id,test.mqtt.readings:message_key
+    volumes:
+      - graph_data:/data
+      - ./loadtest_graph.yaml:/config/graph.yaml:ro
+
+  # Uses the connector's image because it has the MQTT and ArangoDB libraries. Runs only
+  # when asked to: docker compose run loadtest
+  loadtest:
+    <<: *connector
+    profiles: ["loadtest"]
+    entrypoint: ["python", "/loadtest.py"]
+    environment:
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./loadtest.py:/loadtest.py:ro
+      - documents_data:/dead-letters/documents:ro
+      - graph_data:/dead-letters/graph:ro
+
+volumes:
+  arangodb_data:
+  documents_data:
+  graph_data:
